@@ -1299,6 +1299,87 @@ repetido seis veces. El reparto de la R2 solo puede salir de
 `unif_escenario_censo`; el de tiempos finos, de `stl_query` acotado por la
 ventana de la etapa. Consultas en `dt/docs/DRILLDOWN_VIA_REAL.sql`.
 
+## El primer FULL en PDN murio a las 19 horas, y la causa es el PLAN (2026-12-01)
+
+**NO FUE EDF NI LA CAPACIDAD: LA CONSULTA MOVIO 7.931 MILLONES DE FILAS Y
+383 GB POR LA RED.** Query `2847210`, abortada el 2026-12-01 08:34:46 con
+`Query aborted due to read failure on a perm block` (codigo 1103, nodo 1,
+`fdisk_api.cpp:687`), dentro de `sp_unificacion_r1_preparar_insumo` creando
+`bdm_tempo.stg_regla1_insumo` (`:37`, `:51`).
+
+**LO QUE MATA LA HIPOTESIS DEL "DATASHARE LENTO", Y ERA LA MIA:** `stl_query`
+trae las tres sentencias de la corrida y la materializacion de
+`v_xpm_cuenta_bloqueada` sobre `xpm_bestaccounts` es la query `2847201`, que
+tardo **143 segundos** y salio bien. **Leer EDF costo dos minutos; las 17,6 h
+son de la consulta que lo CONSUME.**
+
+| Query | Que es | s | |
+|---|---|---|---|
+| 2846806 | `stg_unif_delta_personas` | 5.673 | OK |
+| **2847201** | **materializa `v_xpm_cuenta_bloqueada` (lee el datashare)** | **143** | **OK** |
+| **2847210** | `stg_regla1_insumo` | **63.257** | **ABORTADA** |
+
+**OJO AL `querytxt` DE `stl_query`, QUE ENGANNA:** para la 2847210 muestra el
+texto de la materializacion interna (`CREATE TEMP TABLE volt_tt_...`). El plan
+de `stl_explain` lo desmiente: esa consulta hace `Seq Scan on volt_tt_...`
+**tres veces**, o sea que lo lee, no lo crea. **El texto de una consulta no
+prueba que sentencia corrio: lo prueba el plan.**
+
+**DONDE SE FUERON LAS HORAS, MEDIDO EN `stl_dist` / `stl_bcast`:**
+`distribute` 2.180.547.863 filas / 150 GB y `broadcast` **5.751.209.590 filas
+/ 232 GB**. `stl_alert_event_log` da **57 alertas** y los broadcast crecen por
+segmento: 4,7 M -> 118 M -> 239 M -> **421 millones de filas a cada slice**,
+cuatro veces. Entre el segmento 25 y el 29 hay **17 horas en un solo tramo**.
+
+**TRES CAUSAS, Y LAS TRES SON NUESTRAS:**
+
+| # | Que | Evidencia |
+|---|---|---|
+| 1 | faltan estadisticas | `stl_explain` nodo 0: *"Tables missing statistics: `tipo_ubicacion_dir`, `catalogo_divipola_cabecera`"*. **Son tablas LOCALES nuestras, no del datashare**: culpe primero a las estadisticas de EDF y el motor nombra las nuestras |
+| 2 | estimacion delirante | el `Hash Left Join` estima `rows=2,5 x 10^33`. Con esa cifra el optimizador difunde todo |
+| 3 | se une por EXPRESIONES | `Hash Cond: regexp_replace(upper(btrim(COALESCE(...))))` contra `catalogo_divipola_cabecera`. **Redshift no puede colocar un join sobre una expresion** -> `DS_BCAST_INNER` en cada nivel |
+
+Y lo que lo multiplica: el plan escanea **cuatro veces**
+`xpm_location_val_contactinformations`, `xpm_location` y `xpm`, y **tres
+veces** el `volt_tt` de las cuentas bloqueadas. La cadena de vistas obliga a
+releer lo mismo.
+
+**Y UNA CIFRA DE ESTA BITACORA QUE ERA FALSA: "el volumen de DEV esta ~20x por
+debajo del buro".** Son ordenes de magnitud mas. Estimaciones del plan, no
+`COUNT(*)`, pero el orden lo confirman las filas realmente difundidas:
+
+| Relacion | Filas estimadas en PDN | En DEV |
+|---|---|---|
+| `xpm_location_val_contactinformations` | **3.475.527.304** | 568.657 |
+| `xpm_location` | 939.906.682 | |
+| `xpm_counterparties` | 478.607.523 | |
+| `v_xpm_cuenta_bloqueada` materializada | **126.857.990** | |
+| `xpm` | 72.175.388 | |
+
+**LA LECCION, Y ES LA HERMANA DE TODAS LAS DE AQUI: UN VERDE EN DEV NO MIDE UN
+PLAN.** En DEV la cadena entera son 263 s y el optimizador elige bien porque
+todo cabe; el defecto **no se reproduce alli ni en principio**, igual que el
+overflow de `numero_puerta` de D-DEMO-01. El banco tampoco: no tiene volumen ni
+distribucion. **Sexto punto ciego, y el primero que no es de motor, de dialecto
+ni de dato, sino de VOLUMEN.**
+
+**QUE QUEDA ABIERTO:**
+
+- el aborto por bloque sigue sin causa raiz y es de AWS Support, pero **es un
+  sintoma de una consulta de 17,6 h moviendo 383 GB, no la causa**;
+- **relanzar tal cual da el mismo resultado**: dije primero "relanzar sin
+  cambiar nada" y eso valia cuando el tiempo era inexplicado;
+- lo barato es `ANALYZE` sobre `tipo_ubicacion_dir` y
+  `catalogo_divipola_cabecera`; **lo que lo arregla es aterrizar las lecturas
+  del datashare en tablas locales con `DISTKEY` una sola vez** y unir despues
+  localmente, lo que mata las cuatro relecturas y permite colocar los joins.
+  Es cambio de codigo en `sp_unificacion_r1_preparar_insumo` y su espejo mock.
+
+El script de diagnostico, con los once bloques y las tres correcciones que
+costo (`stl_error.process` es un NOMBRE y no el pid; `label` va en el
+`GROUP BY`; `unif_control` no tiene `fecha_inicio` ni `ultimo_error`), queda en
+`dt/docs/incidentes/diagnostico_query_2847210.sql`.
+
 ## La capa de observabilidad: que conteo es real y cual no (2026-11-16)
 
 **SON TRES NIVELES Y SE LEEN EN TRES PREGUNTAS, EN ORDEN.** `*_control` (una
