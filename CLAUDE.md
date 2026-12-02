@@ -2936,3 +2936,129 @@ ejecucion a mano del 2026-10-29 ya habia falseado la lectura de
 `unificacion_direccion` y la de `mock_ord_control`. **El estado actual de DEV
 no es el que dejo la bateria**, y antes de leer un conteo hay que preguntarse
 que corrida lo escribio.
+
+## La Fase 3 contra el segmento 27: los dos monolitos partidos, y el banco que habia dejado de probar (2026-12-02)
+
+**HECHA Y VERIFICADA POR HUELLA EN EL BANCO; EN REDSHIFT REAL NO ESTA MEDIDA.**
+La Fase 1 quito las relecturas del datashare y dejo intacto lo que de verdad se
+lleva las horas: **el segmento 27 -- 60.652 s = 16,85 h de las 17,6, con 120 GB
+derramados a disco y 281 GB leidos --, que resolvia el insumo de la R1 de UNA
+vez.** Eso es lo que esta Fase parte.
+
+**LO QUE ESE SEGMENTO TENIA QUE HACER EN UNA SOLA SENTENCIA, y no son los cinco
+joins del insumo:**
+
+| Pieza | Coste que esconde |
+|---|---|
+| `v_xpm_ubicacion_estandarizada` | **DOS funciones de ventana** por `cod_dw_ubic` (`ROW_NUMBER` y `MAX(score)`) sobre `cd0.*`, 30 columnas, y la base esta distribuida por `id_buro_persona`: **redistribuye las 1.410.450.307 filas** |
+| `v_xpm_direccion_fisica` | un `SELECT DISTINCT` de **ocho** columnas sobre la base entera: otra redistribucion completa |
+| `v_xpm_relacion_persona_ubicacion` | su `UNION ALL` con `rpu_generada` mas el `LEFT JOIN` contra `unificacion_direccion` |
+| los cinco joins del insumo | encima de todo lo anterior |
+
+Y **cada una ocurria DOS veces**: dentro de la sentencia de la R1 y otra vez
+dentro de la de la R2.
+
+**EL CAMBIO SON DOS PROYECCIONES POR LOTE Y UN DRIVER POR REGLA.**
+
+| Pieza | Donde | Que |
+|---|---|---|
+| `bdm_tempo.stg_unif_ubic` | pasos 4b/4c de `sp_preparar_base_contacto_{edf,mock}` | `(cod_dw_ubic, texto_ubicacion, cod_dw_ciudad)`, `DISTKEY(cod_dw_ubic)`. Tres columnas de quince: las unicas que R1 y R2 piden |
+| `bdm_tempo.stg_unif_dirf` | el mismo SP | `SELECT DISTINCT (cod_dw_direccion_fisica, complemento)`, `DISTKEY(cod_dw_direccion_fisica)` |
+| `stg_regla{1,2}_driver` | los dos `preparar_insumo` y sus espejos | la RPU **ya filtrada** por los tres predicados del universo, `DISTKEY(id_buro_persona)`, con su `ANALYZE` antes del join |
+
+**EL `DISTINCT` A DOS COLUMNAS NO CAMBIA EL RESULTADO, y la razon hay que
+tenerla clara antes de tocarlo:** los dos insumos terminan en un `GROUP BY`
+sobre **todas** sus columnas proyectadas, de modo que una fila de mas por
+`(llave, complemento)` se colapsaba alli igual. Lo que se gana es que el
+`LEFT JOIN` deja de multiplicar.
+
+**POR QUE SE PUEDE FOTOGRAFIAR AL ABRIR EL LOTE, Y CUAL ES LA CONDICION QUE LO
+SOSTIENE.** No es una suposicion: `v_xpm_ubicacion_estandarizada` lee **solo**
+`stg_base_contacto` y `bdm_datos.geo_atributos`, sin `UNION` con nada que la
+corrida escriba; `v_xpm_direccion_fisica` une la base con
+`direccion_fisica_generada`, que escriben los **cuatro motores de la Regla 2**,
+y los cuatro corren DESPUES de que las dos proyecciones y los dos insumos esten
+construidos. **La Regla 1 no crea direcciones.**
+
+**SI ALGUN DIA LA R1 CREA UNA DIRECCION, LA FOTO QUEDA OBSOLETA EN SILENCIO** y
+hay que mover los pasos 4b y 4c a cada regla. Es la misma clase de la regresion
+de los predicados de bloqueo de la Fase 1: no pierde una fila ni levanta un
+error.
+
+**Y LA R3 SIGUE LEYENDO LA VISTA A PROPOSITO:** `geo_atributos` SI cambia
+durante la corrida -- el cargador GEO la llena antes de la Regla 3 -- y el
+reenganche necesita las coordenadas frescas. R1 y R2 no leen coordenadas.
+
+**COSTE CERO EN LA VIA REAL, Y NO POR SUERTE:**
+`run_reconocer_e2e_real_full.sql` pasa **el mismo lote 1356301** a los tres
+ciclos, de modo que el SP construye las cinco tablas una vez y las otras dos
+invocaciones son un `SELECT` a `stg_base_contacto_ctl`. En la bateria mock los
+lotes difieren por proceso y las dos proyecciones se construyen tres veces: son
+datos mock, y mantener el diseno sin dependencias de orden entre SP vale mas
+que ese ahorro.
+
+### EL BANCO HABIA DEJADO DE TENER PRUEBA FUNCIONAL, Y NADIE LO NOTO
+
+**`banco.sh fase dt` CORRE UN ARCHIVO.** El `deploy.par` de dt paso de 17
+entradas a UNA el 2026-11-20, y `fase dt` recorre el `.par`: desde ese dia la
+fase mas larga del banco compila `run_reconocer_e2e_real_full.sql` y nada mas
+-- y la cadena real del banco corre sobre un stub de **cero filas**. O sea que
+**"correr `fase dt` dos veces seguidas", que es lo que esta bitacora manda para
+reproducir el doble DPLY, dejo de probar la bateria.**
+
+**Resuelto con `banco/bateria.sh`**, que reconstruye las 13 entradas mock en su
+orden -- el del `.par` anterior al commit `c90db8e`, que es su unica fuente --
+reutilizando `transpila.py`, el mismo `psql` y el mismo `BANCO_N`. No duplica
+SQL: lee los archivos del paquete.
+
+### La verificacion, que es por HUELLA y no por titular
+
+**`unificacion_direccion_mock` sale BYTE A BYTE IDENTICA antes y despues:
+6.800 filas y el mismo `d602bd773da3e6ba32458680720177fb`.** Medido corriendo
+la bateria entera dos veces sobre el banco limpio, una con el codigo viejo
+(`git stash`) y otra con el nuevo. Es la salida real de la Unificacion, no un
+conteo.
+
+| Titular | Resultado |
+|---|---|
+| Unificacion | **50 \| 50 \| 0** |
+| Ordenamiento | **45 / 44 / 1** (`F4-EMA-03`, REVISION_MANUAL) |
+| Novedades | **26 / 25 / 1** (`NOV-UB-05`, SIN_DATO) |
+| gate | `CERTIFICACION OK` en UNIFICACION y en NOVEDADES, cero FAILED |
+
+**Y las otras tres tablas tambien, una vez la huella mide lo que dice medir:**
+`cert_resultado` 192 filas, `cert_resultado_nov` 144 y
+`unif_escenario_censo_mock` 91, **con el mismo md5 de CONTENIDO en las dos
+corridas**.
+
+**LA PRIMERA HUELLA QUE SAQUE DABA DISTINTO EN ESAS TRES, Y NO ERA UN
+DEFECTO: ERA LA MEDIDA.** `MD5(ROW(x.*)::text)` incluye `fecha_hora` y
+`usuario_bd`, que cambian entre dos corridas por definicion. La huella valida
+enumera las columnas de CONTENIDO -- lote, modo, criterio, estado, detalle --,
+y entonces las tres coinciden. **Sexta medida de observabilidad equivocada de
+esta bitacora**, y la primera que casi invento un defecto en un cambio que
+estaba bien: `ROW(x.*)::text` no sirve para comparar dos corridas.
+
+### Que queda, y una contradiccion que hay que resolver antes de tocar la Fase 2
+
+**EL GATE DE LA FASE 2 ESTA ABIERTO Y LA PROPIA FASE 0 LO PONE EN DUDA.** El
+plan dice que la Fase 2 ataca los cuatro joins por expresion contra
+`catalogo_divipola_cabecera`, pero la Fase 0 **midio que esos cuatro mapas son
+de 884 a 2.856 filas y escribio que "difundirlos no cuesta nada"**. Las dos
+cosas no pueden ser importantes a la vez. Lo cierra el bloque **M1** de
+`dt/docs/incidentes/fase3_medicion_pdn.sql`: si los 29 `DS_BCAST_INNER` citan
+divipola, la Fase 2 vale; si citan otra cosa, se ataca lo que el plan nombre.
+
+**Y EL PASO 1.7 NO SE PUEDE HACER SIN MEDIR.** Las llaves de distribucion no
+casan -- la base por `id_buro_persona`, las dos auxiliares por
+`cod_dw_persona_ubic` --, y el arreglo exige **anadir `id_buro_persona` al
+predicado** del join, que solo es neutro si un `cod_dw_persona_ubic` pertenece a
+UNA persona. La M1 de la Fase 1 lo probo **dentro de las bloqueadas**
+(275.841.326 = 275.841.326); en el universo que entra no esta medido. Bloque
+**M3** del mismo script. Si sale > 0, anadir el predicado CAMBIARIA el
+resultado y el paso no se hace.
+
+Los otros dos bloques son **M2** (el plan de la R1 con la forma nueva, contra
+los 29 broadcast y los cuatro escaneos de la Fase 0) y **M4** (el tamano de las
+dos proyecciones, que dice si el `DISTKEY` de la base esta bien elegido). **Los
+cuatro son de solo lectura y tres son `EXPLAIN`: no ejecutan nada.**

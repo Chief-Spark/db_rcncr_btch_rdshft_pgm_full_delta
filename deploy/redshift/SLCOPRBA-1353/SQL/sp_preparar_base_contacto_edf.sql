@@ -133,6 +133,66 @@ BEGIN
    GROUP BY 1;
 
   -- ------------------------------------------------------------
+  -- (4b) PROYECCION MINIMA DE LA UBICACION ESTANDARIZADA -- Fase 3.
+  --     v_xpm_ubicacion_estandarizada lleva DOS funciones de ventana particionadas por
+  --     cod_dw_ubic sobre la base ENTERA (cd0.* son 30 columnas, mas
+  --     ROW_NUMBER y MAX(score)), y la base esta distribuida por
+  --     id_buro_persona: la ventana REDISTRIBUYE las 1.410.450.307 filas
+  --     medidas en PDN el 2026-12-01. Hasta hoy eso ocurria DENTRO de la
+  --     sentencia de la R1 y otra vez dentro de la de la R2, en el mismo
+  --     segmento que los otros cinco joins -- el segmento 27, 16,85 h de las
+  --     17,6 y 120 GB a disco. Aqui se paga UNA vez por lote, y en TRES
+  --     columnas en vez de quince: las unicas que R1 y R2 le piden.
+  --     ES VALIDO FOTOGRAFIARLA AL ABRIR EL LOTE, y la razon es verificable,
+  --     no una suposicion: la vista lee solo stg_base_contacto y
+  --     bdm_datos.geo_atributos, sin UNION con ninguna tabla que la corrida
+  --     escriba. Lo que SI cambia durante la corrida es geo_atributos, que el
+  --     cargador GEO llena antes de la Regla 3 -- POR ESO LA R3 SIGUE
+  --     LEYENDO LA VISTA y no esta tabla: el reenganche necesita las
+  --     coordenadas frescas, y R1 y R2 no leen coordenadas.
+  --     Una fila por cod_dw_ubic: la vista ya trae WHERE rn_ubic = 1, de modo
+  --     que el INNER JOIN de los dos insumos no cambia de cardinalidad.
+  -- ------------------------------------------------------------
+  DROP TABLE IF EXISTS bdm_tempo.stg_unif_ubic;
+  CREATE TABLE bdm_tempo.stg_unif_ubic
+  DISTSTYLE KEY DISTKEY (cod_dw_ubic)
+  SORTKEY (cod_dw_ubic)
+  AS
+  SELECT cod_dw_ubic,
+         texto_ubicacion,
+         cod_dw_ciudad
+    FROM bdm_tempo.v_xpm_ubicacion_estandarizada;
+
+  -- ------------------------------------------------------------
+  -- (4c) PROYECCION MINIMA DE LA DIRECCION FISICA -- Fase 3.
+  --     v_xpm_direccion_fisica hace SELECT DISTINCT de OCHO columnas sobre la base
+  --     entera, que es otra redistribucion completa, y tambien ocurria dentro
+  --     de la sentencia de la R1 y dentro de la de la R2. Las dos le piden
+  --     UNA columna: el complemento.
+  --     EL DISTINCT A DOS COLUMNAS NO CAMBIA EL RESULTADO, y la razon es que
+  --     los dos insumos terminan en un GROUP BY sobre todas sus columnas
+  --     proyectadas: una fila de mas por (llave, complemento) se colapsaba
+  --     alli igual. Lo que se gana es que el LEFT JOIN deja de multiplicar.
+  --     LA FOTO ES VALIDA Y LA CONDICION ES ESTA: la vista une la base con
+  --     bdm_datos.direccion_fisica_generada, que escriben los CUATRO motores de la
+  --     Regla 2, y los cuatro corren DESPUES de que esta tabla y los dos
+  --     insumos esten construidos. La Regla 1 no crea direcciones.
+  --     SI ALGUN DIA LA R1 CREA UNA DIRECCION, ESTA FOTO QUEDA OBSOLETA EN
+  --     SILENCIO y hay que mover los pasos 4b y 4c a cada regla. Es la misma
+  --     clase de defecto que la regresion de los predicados de bloqueo de la
+  --     Fase 1: no pierde una fila ni levanta un error.
+  -- ------------------------------------------------------------
+  DROP TABLE IF EXISTS bdm_tempo.stg_unif_dirf;
+  CREATE TABLE bdm_tempo.stg_unif_dirf
+  DISTSTYLE KEY DISTKEY (cod_dw_direccion_fisica)
+  SORTKEY (cod_dw_direccion_fisica)
+  AS
+  SELECT DISTINCT
+         cod_dw_direccion_fisica,
+         complemento
+    FROM bdm_tempo.v_xpm_direccion_fisica;
+
+  -- ------------------------------------------------------------
   -- (5) Guarda. Una base vacia NO se puede dejar pasar: las vistas seguirian
   --     respondiendo, la cadena entera correria sobre cero filas y NADA
   --     fallaria. Es el patron que esta bitacora ya pago con GEO -- un fallo
@@ -173,6 +233,8 @@ BEGIN
   ANALYZE bdm_tempo.stg_base_contacto;
   ANALYZE bdm_tempo.stg_ubic_bloqueada;
   ANALYZE bdm_tempo.stg_reporte_conteo;
+  ANALYZE bdm_tempo.stg_unif_ubic;
+  ANALYZE bdm_tempo.stg_unif_dirf;
 
   INSERT INTO bdm_tempo.stg_base_contacto_ctl
     (lote, filas, bloqueadas, reportes, fecha_hora, usuario_bd)
