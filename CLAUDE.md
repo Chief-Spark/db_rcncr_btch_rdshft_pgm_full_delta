@@ -1380,6 +1380,117 @@ costo (`stl_error.process` es un NOMBRE y no el pid; `label` va en el
 `GROUP BY`; `unif_control` no tiene `fecha_inicio` ni `ultimo_error`), queda en
 `dt/docs/incidentes/diagnostico_query_2847210.sql`.
 
+## La Fase 1 contra ese plan: la base se materializa una vez, y lo que costo (2026-12-02)
+
+**HECHA Y VERDE EN EL BANCO; EN REDSHIFT REAL NO ESTA MEDIDA.** El arreglo que
+la seccion de arriba dejaba apuntado -- aterrizar la lectura del datashare una
+sola vez -- ya esta: `bdm_datos.sp_preparar_base_contacto_{edf,mock}` deja tres
+tablas por lote y las vistas hermanas las leen.
+
+| Tabla | Que es | Quien la lee |
+|---|---|---|
+| `bdm_tempo.stg_base_contacto` | `v_xpm_contacto_direccion` ya filtrada por `COALESCE(bloqueado,0)=0` | las tres hermanas (`02_vistas_insumo_edf_views.sql:395`, `:481`, `:536`) y los dos lectores del preparar del Ordenamiento |
+| `stg_ubic_bloqueada` | el `DISTINCT` de los ids con alguna fila bloqueada | Novedades (2 puntos) y el anti-join del preparar del Ordenamiento |
+| `stg_reporte_conteo` | `COUNT(DISTINCT id_buro_suscriptor)` por ubicacion | R1 y R2 |
+
+**EL `CALL` VA EN OCHO SITIOS Y NO EN TRES**, que es lo que el plan decia: los
+tres ciclos, sus tres espejos, el wrapper del nivel 2 del Framework y
+`sp_ordenamiento_ejecucion_edf`, que no abre corrida y puede invocarse suelto.
+El SP no hace nada si la base ya existe para ese lote, de modo que las llamadas
+de mas son un `SELECT` a `stg_base_contacto_ctl`. Medido: 7 lotes de la
+bateria, **una** fila por lote.
+
+**LAS CUATRO TABLAS NO ESTAN EN EL DDL DE `strct`, Y ESO TIENE DOS
+CONSECUENCIAS QUE HAY QUE SABER.** Se quedaron fuera para no cruzar el tope de
+1.200 celdas del snapshot (`strct` va por 1.157; declararlas lo pondria en
+~1.217, rojo), y como las crea un CTAS dentro de un cuerpo de procedimiento no
+cuentan. A cambio: **no existen hasta que el SP corre**, de modo que en el
+reset van con `DROP TABLE IF EXISTS` y no con `TRUNCATE` -- un `TRUNCATE`
+contra lo que no existe es un `[REDSHIFT:112]` en ambiente limpio --, y el
+banco necesita crearlas vacias antes de la fase `strct`.
+
+### La regresion que costo: un filtro que deja de filtrar no se parece a un fallo
+
+**EL COMMIT QUE CABLEO LAS VISTAS (strct `6128108`) NEUTRALIZO EN SILENCIO
+TODOS LOS PREDICADOS DE BLOQUEO DEL PAQUETE, Y ERAN CUATRO SITIOS.** Es la
+leccion mas transferible de esta fase:
+`v_xpm_relacion_persona_ubicacion` paso a leer la base -- ya filtrada -- y la
+otra rama de su `UNION` emite el literal 0, de modo que **en esa vista
+`bloqueado` solo puede valer 0**. Todo lo que preguntaba por ella dejo de
+excluir a nadie:
+
+| # | Donde | Que dejo de hacer |
+|---|---|---|
+| 1 | `sp_novedades_ubicacion_edf.sql:138-143` | el anti-join de la etapa 1 |
+| 2 | `:441-444` | el `MAX(bloqueado)` que alimenta `FLAG_OP = 'E'` |
+| 3 | `sp_ordenamiento_preparar_insumos_edf.sql`, el anti-join de `stg_rpu_post_unificacion` | el filtro que la Fase 3 anadio y midio con el ARQ 59 |
+| 4 | `sp_cert_evaluar_criterios_mock.sql`, `R1-06` y `G-04` | pasaron de PASSED a SIN_DATO |
+
+**NINGUNA PERDIA UNA FILA NI LEVANTABA UN ERROR.** Las tres primeras eran
+invisibles para la bateria, porque `NOV-UB-13` y `NOV-UB-15` exigen cero bajas
+(`FLAG_OP = 'E'` es codigo muerto en el AS-IS) y sacar bloqueadas del scoring
+no mueve `CA-F03`. **La unica que se vio fue la cuarta, y se vio porque el
+titular bajo de `50|50|0` a `50|48|2`.** Sin ese tablero, el paquete se habria
+desplegado con tres filtros muertos.
+
+Los tres primeros leen ya `stg_ubic_bloqueada`. El cuarto lee la **tabla base**
+(`bdm_stage.relacion_persona_ubicacion`), siguiendo el patron que ese archivo
+ya usaba para `ind_unif_base`: **una medida de observabilidad no debe depender
+de la tabla de staging que el reset borra.** Y de paso cayo otra nota
+envejecida: el comentario de `G-04` decia *"el seed nunca escribe
+bloqueado"*, falso desde que SLCOPRBA-1355 sembro el ARQ 59.
+
+**Y OTRA COLUMNA QUE EL ESPEJO MOCK NECESITA Y LA REAL NO: `ind_unificacion`.**
+En la via real es `NULL` constante -- el datashare no lo publica y la
+derivacion la hace el `LEFT JOIN` contra `unificacion_direccion` --, pero en el
+mock esta **sembrado** (`seed_mock_matriz.sql:63`, arquetipo YA_UNIF) y es su
+**unico portador**: al arrancar un FULL `unificacion_direccion_mock` esta
+truncada y el join no aporta nada. Sin esa columna en la base, YA_UNIF dejaba
+de certificar "las direcciones ya unificadas no deben volver a tomarse", y en
+silencio. Las dos vistas base quedan en **30 columnas, mismos nombres y mismo
+orden** (de paso se corrigio que el espejo declaraba **28 y la real 29**: le
+faltaba `bloqueado`, con lo que el SP mock filtraba por una columna que su
+fuente no expone -- error semantico que `validar.sh` no ve).
+
+### Dos formas nuevas en que POSTGRES es MAS ESTRICTO que Redshift
+
+Las dos salen de lo mismo: en Postgres no existe `WITH NO SCHEMA BINDING`.
+
+| Que | Sintoma en el banco | En Redshift | Compensacion |
+|---|---|---|---|
+| `CREATE VIEW` resuelve sus referencias | `relation "bdm_tempo.stg_base_contacto" does not exist` al desplegar | la vista se crea sin resolver nada | `banco/fase1_base_contacto.sql`, las dos tablas vacias antes de la fase `strct`. **Generado de `information_schema`**, no escrito a mano |
+| `DROP TABLE` choca con las vistas dependientes | `cannot drop table ... because other objects depend on it` | no hay dependencia registrada y el `DROP` pasa | reglas **T12/T13** de `transpila.py`, hermanas de la T11: el par `DROP`+`CTAS` se vuelve `TRUNCATE`+`INSERT`, solo para esos dos nombres |
+
+**Un `CASCADE` habria sido peor que el error:** borraria las tres vistas y
+nadie las recrea en la fase `dt`. Las dos son compensacion del motor; el repo
+es correcto para Redshift y no cambia.
+
+**Y UN HALLAZGO DEL BANCO QUE NO ESTABA EN NINGUN SITIO: SU CADENA REAL NUNCA
+HA PROCESADO UN DATO.** El stub del datashare tiene **cero filas** en `xpm`,
+`xpm_location` y `xpm_location_val_contactinformations`. Un `fase dt` verde
+prueba que el SQL ejecuta, **no que calcule nada**. Era invisible hasta que la
+guarda de cero filas del SP lo grito.
+
+**POR ESO LA GUARDA DISTINGUE DOS CEROS, y la distincion es barata:**
+`base = 0` con `bloqueadas > 0` es el filtro llevandose el universo entero y se
+**aborta**; `base = 0` con `bloqueadas = 0` es la fuente vacia y queda en
+`WARNING` con `filas = 0` en el control. **No se cuenta la fuente para
+separarlos**: en PDN ese `COUNT(*)` son 1.686 M filas, o sea pagar otra vez lo
+que esta Fase quita.
+
+### Que queda
+
+- **el beneficio no esta medido**: lo barato es el `EXPLAIN` del bloque F0-3a
+  de `dt/docs/incidentes/fase0_medicion_plan_pdn.sql`, que hoy da **29
+  `DS_BCAST_INNER`** y cuatro escaneos de
+  `xpm_location_val_contactinformations`. Es gratis y no ejecuta nada;
+- los dos numeros de `dt/docs/incidentes/fase1_medicion_previa_pdn.sql` (el
+  reparto real de bloqueadas en PDN y el espacio libre) siguen sin salir;
+- **la Fase 2** (el mapa de ciudad, cuatro joins por expresion) y **la Fase 3**
+  (desmontar los monolitos R1 y R2, que es lo que ataca los 120 GB de derrame)
+  estan disenadas y sin empezar.
+
+
 ## La capa de observabilidad: que conteo es real y cual no (2026-11-16)
 
 **SON TRES NIVELES Y SE LEEN EN TRES PREGUNTAS, EN ORDEN.** `*_control` (una
