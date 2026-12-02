@@ -41,6 +41,7 @@ DECLARE
   v_ya     INTEGER := 0;
   v_filas  BIGINT  := 0;
   v_bloq   BIGINT  := 0;
+  v_rep    BIGINT  := 0;
 BEGIN
 
   -- ------------------------------------------------------------
@@ -52,6 +53,7 @@ BEGIN
     lote        INTEGER   NOT NULL,
     filas       BIGINT,
     bloqueadas  BIGINT,
+    reportes    BIGINT,
     fecha_hora  TIMESTAMP NOT NULL,
     usuario_bd  VARCHAR(100)
   )
@@ -97,13 +99,36 @@ BEGIN
    WHERE COALESCE(bloqueado, 0) = 1;
 
   -- ------------------------------------------------------------
-  -- (4) Guarda. Una base vacia NO se puede dejar pasar: las vistas seguirian
+  -- (4) El conteo de entidades reportantes, preagregado.
+  --     Es la QUINTA relectura y la unica que no sale de contacto_direccion:
+  --     v_xpm_reporte_relacion_persona_ubica arranca de xpm_counterparties,
+  --     495.878.405 filas medidas en PDN, y la releen R1, R2, R3 y dos SP de
+  --     Novedades.
+  --     R1 (:49,:86) y R2 (:51,:92-93) solo le piden
+  --     COUNT(DISTINCT id_buro_suscriptor) por ubicacion, de modo que el
+  --     conteo se hace UNA vez aqui y alli queda un LEFT JOIN por columna.
+  --     OJO: solo se sustituye donde el uso es EXACTAMENTE el conteo. R3 y
+  --     los otros dos SP de Novedades hay que mirarlos uno a uno antes.
+  -- ------------------------------------------------------------
+  DROP TABLE IF EXISTS bdm_tempo.stg_reporte_conteo;
+  CREATE TABLE bdm_tempo.stg_reporte_conteo
+  DISTSTYLE KEY DISTKEY (cod_dw_persona_ubic)
+  SORTKEY (cod_dw_persona_ubic)
+  AS
+  SELECT cod_dw_persona_ubic,
+         COUNT(DISTINCT id_buro_suscriptor) AS numero_entidades_reportan
+    FROM bdm_tempo.v_xpm_reporte_relacion_persona_ubica
+   GROUP BY 1;
+
+  -- ------------------------------------------------------------
+  -- (5) Guarda. Una base vacia NO se puede dejar pasar: las vistas seguirian
   --     respondiendo, la cadena entera correria sobre cero filas y NADA
   --     fallaria. Es el patron que esta bitacora ya pago con GEO -- un fallo
   --     que no tumba el build es peor que uno que si.
   -- ------------------------------------------------------------
   SELECT COUNT(*) INTO v_filas FROM bdm_tempo.stg_base_contacto;
   SELECT COUNT(*) INTO v_bloq  FROM bdm_tempo.stg_ubic_bloqueada;
+  SELECT COUNT(*) INTO v_rep   FROM bdm_tempo.stg_reporte_conteo;
 
   IF v_filas = 0 THEN
     RAISE EXCEPTION 'sp_preparar_base_contacto_edf: stg_base_contacto quedo en CERO filas para el lote %. Se aborta.', p_lote;
@@ -111,13 +136,14 @@ BEGIN
 
   ANALYZE bdm_tempo.stg_base_contacto;
   ANALYZE bdm_tempo.stg_ubic_bloqueada;
+  ANALYZE bdm_tempo.stg_reporte_conteo;
 
   INSERT INTO bdm_tempo.stg_base_contacto_ctl
-    (lote, filas, bloqueadas, fecha_hora, usuario_bd)
+    (lote, filas, bloqueadas, reportes, fecha_hora, usuario_bd)
   VALUES
-    (p_lote, v_filas, v_bloq, GETDATE(), CURRENT_USER);
+    (p_lote, v_filas, v_bloq, v_rep, GETDATE(), CURRENT_USER);
 
-  RAISE INFO 'sp_preparar_base_contacto_edf: lote % -- base % filas, bloqueadas %.', p_lote, v_filas, v_bloq;
+  RAISE INFO 'sp_preparar_base_contacto_edf: lote % -- base % filas, bloqueadas %, reportes %.', p_lote, v_filas, v_bloq, v_rep;
 
 END;
 $$;
