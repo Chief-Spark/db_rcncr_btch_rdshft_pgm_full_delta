@@ -49,7 +49,7 @@ BEGIN
     rpu.cod_dw_direccion_fisica,
     df.complemento,
     ubi.cod_dw_ciudad AS cod_dw_municipio,
-    COALESCE(COUNT(DISTINCT rep.id_buro_suscriptor), 0) AS numero_entidades_reportan,
+    COALESCE(rc.numero_entidades_reportan, 0) AS numero_entidades_reportan,
     rpu.fecha_relacion_persona_ubicaci,
     rpu.cod_tipo_ident_fte,
     rpu.lote
@@ -90,8 +90,23 @@ BEGIN
   -- direccion sin entidad reportante estaba excluida de las Reglas 1 y 2. Entre
   -- ellas, las que el MOTOR crea: rpu_generada nace sin fila de reporte, de modo
   -- que la direccion fusionada no volvia a entrar al insumo nunca.
-  LEFT JOIN bdm_tempo.v_mock_reporte_relacion_persona_ubica rep
-    ON rpu.cod_dw_persona_ubic = rep.cod_dw_persona_ubic
+  -- Fase 1 (incidente de PDN, query 2847210): el conteo sale de la tabla
+  -- agregada UNA vez por lote, no de la vista. v_mock_reporte_relacion_persona_ubica
+  -- sale de xpm_counterparties (medido en PDN: 495.878.405 filas) y R1 y R2 la
+  -- agregaban cada una por su cuenta dentro de su propio GROUP BY.
+  -- EL RESULTADO ES IDENTICO, y no por suerte: stg_mock_reporte_conteo tiene UNA
+  -- fila por cod_dw_persona_ubic (la crea con GROUP BY), de modo que el LEFT
+  -- JOIN no multiplica, y la direccion sin ningun reporte sigue saliendo 0 por
+  -- el COALESCE -- que es justo el caso que SLCOPRBA-1355 arreglo al cambiar
+  -- el INNER por un LEFT, y el que el motor produce (rpu_generada nace sin
+  -- reporte).
+  -- EL GROUP BY CONSERVA TODAS SUS POSICIONES Y GANA LA DEL CONTEO. No se
+  -- quita: ya no hay agregado, pero el GROUP BY tambien DEDUPLICA, y si algun
+  -- LEFT JOIN de arriba no fuera 1:1 (ciiu por persona, df por direccion)
+  -- quitarlo multiplicaria el insumo en silencio. Con el conteo dentro, el
+  -- resultado no puede cambiar.
+  LEFT JOIN bdm_tempo.stg_mock_reporte_conteo rc
+    ON rpu.cod_dw_persona_ubic = rc.cod_dw_persona_ubic
   WHERE 1 = 1
     -- Filtro de ESTADO del legado Teradata (V_Insumo_Unificacion_Regla1):
     --     WHERE RELPU.Ind_Unificacion IS NULL AND BL.Cod_DW_Persona_Ubic IS NULL
@@ -147,7 +162,7 @@ BEGIN
           OR EXISTS ( SELECT 1
                         FROM bdm_tempo.stg_mock_unif_delta_personas d
                        WHERE d.id_buro_persona = rpu.id_buro_persona ) )
-  GROUP BY 1,2,3,4,5,6,7,8,9,11,12,13;
+  GROUP BY 1,2,3,4,5,6,7,8,9,10,11,12,13;
 
 
 END;

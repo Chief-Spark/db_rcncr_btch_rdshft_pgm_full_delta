@@ -210,6 +210,26 @@ BEGIN
     );
 
     -- ========================================================
+    -- Fase 1 (incidente de PDN, query 2847210): LA FOTO DE LA BASE, UNA VEZ
+    -- POR LOTE. Las vistas de insumo leen bdm_tempo.stg_base_contacto en vez
+    -- de v_xpm_contacto_direccion, que en PDN devuelve 1.686.291.633 filas y
+    -- se escaneaba CUATRO veces dentro de una sola sentencia. El SP tambien
+    -- deja stg_ubic_bloqueada (las bloqueadas, que es lo unico que Novedades y
+    -- el Ordenamiento necesitan saber de ellas) y stg_reporte_conteo.
+    --
+    -- VA EN TODOS LOS ORQUESTADORES A PROPOSITO, Y NO SOBRA EN NINGUNO: el SP
+    -- no hace nada si la base ya se construyo para ESTE lote -- lo comprueba
+    -- contra bdm_tempo.stg_base_contacto_ctl --, de modo que la segunda y la
+    -- tercera llamada de una cadena son un SELECT a la tabla de control. Asi
+    -- un Ordenamiento o un Novedades lanzado suelto construye su propia foto y
+    -- no lee la de otro lote.
+    --
+    -- Y VA DETRAS DE ABRIR LA CORRIDA porque es ahi donde v_lote ya esta
+    -- resuelto y validado como INTEGER.
+    -- ========================================================
+    CALL bdm_datos.sp_preparar_base_contacto_edf(v_lote);
+
+    -- ========================================================
     -- (6) TRUNCATE CONDICIONAL AL MODO EFECTIVO -- Task 4.2 (Req 5.3, 10.2)
     -- Solo el camino FULL/Bootstrap resetea la Tabla_Destino, y lo hace UNA sola
     -- vez al inicio de la corrida (antes de encadenar R1->R2->GEO->R3). En DELTA

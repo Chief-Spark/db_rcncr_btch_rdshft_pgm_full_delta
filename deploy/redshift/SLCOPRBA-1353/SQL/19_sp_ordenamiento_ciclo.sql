@@ -78,6 +78,11 @@ BEGIN
         v_modo_efectivo, v_lote, v_fecha, v_wm_anterior, v_bootstrap, v_corrida_id
     );
 
+    -- Fase 1: la foto de la base, una vez por lote. Idempotente por lote, de
+    -- modo que llamarlo aqui tambien es gratis; la nota larga esta en
+    -- 16_sp_unificacion_ciclo.sql.
+    CALL bdm_datos.sp_preparar_base_contacto_edf(v_lote);
+
     BEGIN
         v_etapa_actual := 'preparar';
         CALL bdm_datos.sp_rcn_ctl_ord_traza_inicio(v_corrida_id, v_lote, 'preparar');

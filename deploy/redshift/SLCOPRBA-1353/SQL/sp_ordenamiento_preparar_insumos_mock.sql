@@ -190,9 +190,19 @@ BEGIN
   -- la via real no arrancaba. Es la trampa que CLAUDE.md ya documentaba, en
   -- sitio nuevo. El anti-join no correlacionado es equivalente y Redshift lo
   -- planifica sin problema; se aplica a las DOS vias para no romper paridad.
-  LEFT JOIN ( SELECT DISTINCT bl.cod_dw_persona_ubic
-                FROM bdm_tempo.v_mock_relacion_persona_ubicacion bl
-               WHERE COALESCE(bl.bloqueado, 0) = 1 ) blq
+  -- Fase 1 (incidente de PDN, query 2847210): LAS BLOQUEADAS SALEN DE LA TABLA
+  -- DEDICADA. Esta es la TERCERA aparicion del mismo efecto, y es correccion,
+  -- no optimizacion: v_mock_relacion_persona_ubicacion ya lee la base
+  -- materializada, que se construye con WHERE COALESCE(bloqueado, 0) = 0, y la
+  -- otra rama de su UNION emite el literal 0. En esa vista bloqueado SOLO
+  -- PUEDE VALER 0, de modo que este anti-join -- el que la Fase 3 anadio y
+  -- midio con el ARQ 59 -- habia dejado de excluir a nadie.
+  -- Sigue excluyendo el cod_dw_persona_ubic ENTERO, que es la correccion
+  -- contra el legado (Prc_Ordenamiento2.sql:1122-1126), y sigue siendo un
+  -- LEFT JOIN contra un DISTINCT y no un NOT EXISTS correlacionado, que es lo
+  -- que tumbo el job DEV/DATABASE #458.
+  LEFT JOIN ( SELECT cod_dw_persona_ubic
+                FROM bdm_tempo.stg_mock_ubic_bloqueada ) blq
     ON blq.cod_dw_persona_ubic = rpu.cod_dw_persona_ubic
   WHERE blq.cod_dw_persona_ubic IS NULL
   ;
@@ -220,7 +230,16 @@ BEGIN
     r2.id_buro_persona,
     COUNT(DISTINCT cd2.texto_ubicacion) AS conteo_direcciones
   FROM bdm_tempo.stg_rpu_post_unificacion r2
-  INNER JOIN bdm_tempo.v_mock_contacto_direccion cd2
+  -- Fase 1 (incidente de PDN, query 2847210): la base materializada, no la
+  -- vista. Medido en PDN: v_mock_contacto_direccion devuelve 1.686.291.633
+  -- filas, y el Ordenamiento la escaneaba DOS veces mas -- aqui y en el paso
+  -- 5 -- despues de que la Unificacion ya la hubiera pagado.
+  -- ES NEUTRO Y NO HAY QUE SUPONERLO: el INNER JOIN es contra
+  -- stg_rpu_post_unificacion, que ya excluye el cod_dw_persona_ubic bloqueado
+  -- ENTERO (ver su anti-join arriba), de modo que ninguna fila que hoy
+  -- sobreviva a este join esta bloqueada. La base solo quita las que el join
+  -- ya quitaba.
+  INNER JOIN bdm_tempo.stg_mock_base_contacto cd2
     ON cd2.cod_dw_persona_ubic = r2.cod_dw_persona_ubic
   WHERE COALESCE(r2.ind_unificacion, 0) <> 1
   GROUP BY 1;
@@ -289,7 +308,11 @@ BEGIN
   SORTKEY (cod_dw_persona_ubic)
   AS
   SELECT cd.*
-  FROM bdm_tempo.v_mock_contacto_direccion cd
+  -- Fase 1: la base materializada, no la vista. Mismo argumento de neutralidad
+  -- que el paso 3: el INNER JOIN con stg_rpu_post_unificacion ya excluye las
+  -- bloqueadas. El SELECT cd.* es un CTAS, asi que la tabla hereda las mismas
+  -- 30 columnas que declara la base -- las mismas que daba la vista.
+  FROM bdm_tempo.stg_mock_base_contacto cd
   INNER JOIN bdm_tempo.stg_rpu_post_unificacion rpu
     ON rpu.cod_dw_persona_ubic = cd.cod_dw_persona_ubic
    AND COALESCE(rpu.ind_unificacion, 0) <> 1;

@@ -135,9 +135,21 @@ BEGIN
   -- unico en el datashare -- 568.657 filas para 142.067 ids, ~4:1 -- asi que
   -- esa version era MAS ANCHA que el legado. El anti-join lo corrige.
   -- En el mock no cambia nada: alli el id es unico por construccion.
-  LEFT JOIN ( SELECT DISTINCT cod_dw_persona_ubic
-                FROM bdm_tempo.v_xpm_relacion_persona_ubicacion
-               WHERE COALESCE(bloqueado, 0) = 1 ) blq
+  -- Fase 1 (incidente de PDN, query 2847210): LAS BLOQUEADAS SALEN DE LA TABLA
+  -- DEDICADA, Y AQUI NO ES UNA OPTIMIZACION: ES UNA CORRECCION.
+  -- v_xpm_relacion_persona_ubicacion ya lee la base materializada, que se
+  -- construye con WHERE COALESCE(bloqueado, 0) = 0, y la otra rama de su UNION
+  -- emite el literal 0. O sea que en esa vista bloqueado SOLO PUEDE VALER 0:
+  -- este anti-join habia dejado de excluir a nadie, y lo habria hecho en
+  -- silencio -- ni una fila perdida, ni un error, y el tablero tampoco lo ve
+  -- porque NOV-UB-13 y NOV-UB-15 exigen cero bajas (FLAG_OP = 'E' es codigo
+  -- muerto en el AS-IS). stg_ubic_bloqueada es el unico sitio donde el dato
+  -- sigue existiendo.
+  -- Sigue siendo un ANTI-JOIN por cod_dw_persona_ubic ENTERO, no por fila,
+  -- que es la correccion de SLCOPRBA-1355 contra el legado
+  -- (Novedad.sql:7590-7594): la tabla guarda el DISTINCT de los ids con alguna
+  -- fila bloqueada.
+  LEFT JOIN bdm_tempo.stg_ubic_bloqueada blq
          ON blq.cod_dw_persona_ubic = rpu.cod_dw_persona_ubic
   WHERE  (rpu.ind_unificacion IS NULL OR rpu.ind_unificacion = 0)
     AND  blq.cod_dw_persona_ubic IS NULL
@@ -438,9 +450,13 @@ BEGIN
          ON hti.valor_fuente = CAST(e6.cod_tipo_ident_fte AS VARCHAR(20))
   LEFT JOIN bdm_tempo.stg_nov_flag_op_ubica f
          ON f.cod_dw_persona_ubic = e6.cod_dw_persona_ubic
-  LEFT JOIN ( SELECT cod_dw_persona_ubic, MAX(bloqueado) AS bloqueado
-                FROM bdm_tempo.v_xpm_relacion_persona_ubicacion
-               GROUP BY 1 ) b
+  -- Fase 1: misma correccion que el anti-join de la etapa 1, y aqui el efecto
+  -- es visible en el dato: este MAX(bloqueado) alimenta FLAG_OP = 'E'
+  -- (la unica via de BAJA del legado) y contra la vista ya solo podia dar 0.
+  -- EXISTS contra la tabla de bloqueadas, que es lo que el MAX queria decir:
+  -- "este id tiene alguna fila bloqueada".
+  LEFT JOIN ( SELECT cod_dw_persona_ubic, CAST(1 AS INTEGER) AS bloqueado
+                FROM bdm_tempo.stg_ubic_bloqueada ) b
          ON b.cod_dw_persona_ubic = e6.cod_dw_persona_ubic;
 
   -- ------------------------------------------------------------

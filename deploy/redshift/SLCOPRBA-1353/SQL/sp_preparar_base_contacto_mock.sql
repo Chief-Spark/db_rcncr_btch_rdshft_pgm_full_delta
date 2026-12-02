@@ -86,8 +86,10 @@ BEGIN
   -- (3) Las bloqueadas, solo la llave. NO es un adorno: es lo unico que
   --     mantiene a Novedades con el mismo comportamiento, porque es el unico
   --     proceso que necesita SABER cuales estan bloqueadas --
-  --     sp_novedades_ubicacion_edf.sql:137-140 (anti-join) y :441-443
-  --     (MAX(bloqueado) para flag_op = 'E').
+  --     sp_novedades_ubicacion_edf.sql:138-143 (anti-join) y :441-444
+  --     (MAX(bloqueado) para flag_op = 'E'); en este espejo son
+  --     sp_novedades_ubicacion_mock.sql:116-121 y :419-422. Las citas del
+  --     real estaban corridas una linea; medidas el 2026-12-02.
   -- ------------------------------------------------------------
   DROP TABLE IF EXISTS bdm_tempo.stg_mock_ubic_bloqueada;
   CREATE TABLE bdm_tempo.stg_mock_ubic_bloqueada
@@ -107,8 +109,19 @@ BEGIN
   --     R1 (:49,:86) y R2 (:51,:92-93) solo le piden
   --     COUNT(DISTINCT id_buro_suscriptor) por ubicacion, de modo que el
   --     conteo se hace UNA vez aqui y alli queda un LEFT JOIN por columna.
-  --     OJO: solo se sustituye donde el uso es EXACTAMENTE el conteo. R3 y
-  --     los otros dos SP de Novedades hay que mirarlos uno a uno antes.
+  --     MEDIDO UNO A UNO el 2026-12-02, que es lo que esta nota pedia: de 22
+  --     usos de la vista, solo CINCO son el conteo puro -- R1 y R2 en las dos
+  --     vias, y el stg_cert_ent del evaluador mock. Los otros 17 NO se tocan:
+  --     R3 necesita ademas MAX(fecha_reporte) y usa el JOIN como
+  --     multiplicador de frecuencia en dos diccionarios; el preparar del
+  --     Ordenamiento la copia a grano de FILA con cod_suscriptor;
+  --     actividad_economica solo quiere MAX(fecha_reporte);
+  --     contactabilidad la ordena por fecha en una ventana; y las dos
+  --     agregaciones de la etapa 9 de Novedades agrupan por otra llave y
+  --     piden COUNT(*) y la fuente.
+  --     El evaluador mock se deja leyendo la vista A PROPOSITO: una medida de
+  --     observabilidad no debe leer la misma tabla de staging que verifica, y
+  --     el reset la trunca.
   -- ------------------------------------------------------------
   DROP TABLE IF EXISTS bdm_tempo.stg_mock_reporte_conteo;
   CREATE TABLE bdm_tempo.stg_mock_reporte_conteo
@@ -130,8 +143,32 @@ BEGIN
   SELECT COUNT(*) INTO v_bloq  FROM bdm_tempo.stg_mock_ubic_bloqueada;
   SELECT COUNT(*) INTO v_rep   FROM bdm_tempo.stg_mock_reporte_conteo;
 
+  -- DOS CEROS DISTINTOS, Y CONFUNDIRLOS CUESTA EL BANCO O UN FALLO MUDO:
+  --
+  --   base = 0 y bloqueadas > 0  ->  LA FUENTE TENIA DATO Y EL FILTRO SE LO
+  --     LLEVO ENTERO. Eso es un defecto nuestro y se aborta: dejarlo pasar es
+  --     la cadena completa sobre cero filas sin que nada falle, que es el
+  --     patron que esta bitacora ya pago con GEO.
+  --
+  --   base = 0 y bloqueadas = 0  ->  LA FUENTE ESTA VACIA. No hay nada que
+  --     filtrar y no hay defecto que reportar. Es el caso del banco, donde el
+  --     stub del datashare tiene CERO filas en xpm, xpm_location y
+  --     xpm_location_val_contactinformations -- medido el 2026-12-02 --, de
+  --     modo que la cadena real del banco nunca ha procesado un dato: solo
+  --     prueba que el SQL ejecuta. Abortar aqui dejaria 'fase dt' en rojo
+  --     para siempre y con ella la unica prueba del doble DPLY.
+  --
+  -- NO SE CUENTA LA FUENTE PARA DISTINGUIRLOS: un COUNT(*) sobre
+  -- v_mock_contacto_direccion son 1.686.291.633 filas en PDN, o sea pagar otra
+  -- vez justo lo que esta Fase quita. Las bloqueadas ya estan contadas.
+  IF v_filas = 0 AND v_bloq > 0 THEN
+    RAISE EXCEPTION 'sp_preparar_base_contacto_mock: stg_base_contacto quedo en CERO filas para el lote % con % bloqueadas en la fuente: el filtro se llevo el universo entero. Se aborta.', p_lote, v_bloq;
+  END IF;
+
   IF v_filas = 0 THEN
-    RAISE EXCEPTION 'sp_preparar_base_contacto_mock: stg_base_contacto quedo en CERO filas para el lote %. Se aborta.', p_lote;
+    -- Queda en la traza igual: el control guarda filas = 0, que es lo que
+    -- contesta la unica pregunta que el verde no contesta -- hizo algo?
+    RAISE WARNING 'sp_preparar_base_contacto_mock: la fuente esta VACIA para el lote % (base 0, bloqueadas 0). La cadena correra sobre cero filas.', p_lote;
   END IF;
 
   ANALYZE bdm_tempo.stg_mock_base_contacto;

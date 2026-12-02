@@ -155,6 +155,11 @@ BEGIN
         v_modo_efectivo, v_lote, v_fecha, v_wm_anterior, v_bootstrap, v_corrida_id
     );
 
+    -- Fase 1: la foto de la base, una vez por lote. Idempotente por lote, de
+    -- modo que llamarlo aqui tambien es gratis; la nota larga esta en
+    -- 16_sp_unificacion_ciclo.sql.
+    CALL bdm_datos.sp_preparar_base_contacto_mock(v_lote);
+
     -- (6) RESET CONDICIONAL AL MODO ------------------------------------------
     -- Solo FULL/Bootstrap resetea, y una sola vez al inicio. En DELTA no se
     -- borra nada: la persistencia por escenario es UPSERT por la

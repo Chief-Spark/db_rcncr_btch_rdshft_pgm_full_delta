@@ -47,7 +47,7 @@ BEGIN
     ubi.cod_dw_ciudad,
     rpu.cod_dw_tipo_ubicacion_dir,
     COALESCE(ciiu.cod_act_econo_ciiu_fte, '') AS cod_act_econo_ciiu_fte,
-    COALESCE(COUNT(DISTINCT rep.id_buro_suscriptor), 0) AS numero_entidades_reportan,
+    COALESCE(rc.numero_entidades_reportan, 0) AS numero_entidades_reportan,
     tud.descripcion_tipo_ubicacion_dir AS tipo_direccion
   FROM bdm_tempo.v_mock_relacion_persona_ubicacion rpu
   JOIN bdm_tempo.v_mock_ubicacion_estandarizada ubi ON rpu.cod_dw_ubic = ubi.cod_dw_ubic
@@ -84,7 +84,23 @@ BEGIN
   -- direccion sin entidad reportante estaba excluida de las Reglas 1 y 2. Entre
   -- ellas, las que el MOTOR crea: rpu_generada nace sin fila de reporte, de modo
   -- que la direccion fusionada no volvia a entrar al insumo nunca.
-  LEFT JOIN bdm_tempo.v_mock_reporte_relacion_persona_ubica rep ON rpu.cod_dw_persona_ubic = rep.cod_dw_persona_ubic
+  -- Fase 1 (incidente de PDN, query 2847210): el conteo sale de la tabla
+  -- agregada UNA vez por lote, no de la vista. v_mock_reporte_relacion_persona_ubica
+  -- sale de xpm_counterparties (medido en PDN: 495.878.405 filas) y R1 y R2 la
+  -- agregaban cada una por su cuenta dentro de su propio GROUP BY.
+  -- EL RESULTADO ES IDENTICO, y no por suerte: stg_mock_reporte_conteo tiene UNA
+  -- fila por cod_dw_persona_ubic (la crea con GROUP BY), de modo que el LEFT
+  -- JOIN no multiplica, y la direccion sin ningun reporte sigue saliendo 0 por
+  -- el COALESCE -- que es justo el caso que SLCOPRBA-1355 arreglo al cambiar
+  -- el INNER por un LEFT, y el que el motor produce (rpu_generada nace sin
+  -- reporte).
+  -- EL GROUP BY CONSERVA TODAS SUS POSICIONES Y GANA LA DEL CONTEO. No se
+  -- quita: ya no hay agregado, pero el GROUP BY tambien DEDUPLICA, y si algun
+  -- LEFT JOIN de arriba no fuera 1:1 (ciiu por persona, df por direccion)
+  -- quitarlo multiplicaria el insumo en silencio. Con el conteo dentro, el
+  -- resultado no puede cambiar.
+  LEFT JOIN bdm_tempo.stg_mock_reporte_conteo rc
+    ON rpu.cod_dw_persona_ubic = rc.cod_dw_persona_ubic
   LEFT JOIN bdm_tempo.v_mock_ciiu_persona ciiu ON rpu.id_buro_persona = ciiu.id_buro_persona
   LEFT JOIN bdm_stage.tipo_ubicacion_dir tud ON rpu.cod_dw_tipo_ubicacion_dir = tud.cod_dw_tipo_ubicacion_dir
   WHERE 1 = 1
@@ -142,7 +158,7 @@ BEGIN
           OR EXISTS ( SELECT 1
                         FROM bdm_tempo.stg_mock_unif_delta_personas d
                        WHERE d.id_buro_persona = rpu.id_buro_persona ) )
-  GROUP BY 1,2,3,4,5,6,7,9;
+  GROUP BY 1,2,3,4,5,6,7,8,9;
 
 END;
 $$;

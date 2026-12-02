@@ -82,8 +82,17 @@ BEGIN
     -- ANTES. La matriz lo siembra en 1 en las posiciones YA_UNIF (ARQ 5, 10,
     -- 15, 20), y eso es lo que hace verificable la segunda mitad de R1-06.
     rb.ind_unificacion                         AS ind_unif_base,
-    COALESCE(rh.bloqueado, 0)                  AS bloqueado_hija,
-    COALESCE(rp.bloqueado, 0)                  AS bloqueado_padre,
+    -- Fase 1 (incidente de PDN, query 2847210): el bloqueo sale de la TABLA
+    -- BASE, por la MISMA razon que ind_unif_base justo arriba. Desde que
+    -- v_mock_relacion_persona_ubicacion lee la base materializada -- que se
+    -- construye con WHERE COALESCE(bloqueado, 0) = 0 -- la vista solo puede
+    -- devolver 0, de modo que estas dos columnas quedaban clavadas y R1-06
+    -- caia a SIN_DATO con un PASSED vacuo escondido dentro: el predicado
+    -- 'ninguna hija esta bloqueada' se cumplia por construccion.
+    -- La matriz SI siembra bloqueado desde SLCOPRBA-1355 (ARQ 59), asi que el
+    -- dato existe; lo que faltaba era leerlo donde esta.
+    COALESCE(rb.bloqueado, 0)                  AS bloqueado_hija,
+    COALESCE(rbp.bloqueado, 0)                 AS bloqueado_padre,
     th.descripcion_tipo_ubicacion_dir          AS tipo_hija,
     tp.descripcion_tipo_ubicacion_dir          AS tipo_padre,
     COALESCE(eh.entidades, 0)                  AS ent_hija,
@@ -105,7 +114,9 @@ BEGIN
   LEFT JOIN       bdm_tempo.v_mock_ciiu_persona ci
                ON ci.id_buro_persona = rh.id_buro_persona
   LEFT JOIN       bdm_stage.relacion_persona_ubicacion rb
-               ON rb.cod_dw_persona_ubic = u.cod_dw_persona_ubic;
+               ON rb.cod_dw_persona_ubic = u.cod_dw_persona_ubic
+  LEFT JOIN       bdm_stage.relacion_persona_ubicacion rbp
+               ON rbp.cod_dw_persona_ubic = u.cod_dw_direccion_unificada;
 
   -- SLCOPRBA-1355: apoyo del bloque REGLA3. Una fila por direccion de la banda
   -- de arquetipos de R3 (ARQ 61..70 -> 96100000..97009999) con TODO lo que los
@@ -274,8 +285,14 @@ BEGIN
                 0                                                            AS hay_bloqueo
            FROM bdm_tempo.stg_cert_pares p
          UNION ALL
+         -- Fase 1: el censo de bloqueadas sale de la tabla base. La vista ya
+         -- no las expone (lee la base materializada, filtrada), y contarlas
+         -- ahi daba 0 siempre: el criterio quedaba SIN_DATO sin que faltara
+         -- un arquetipo. No se lee stg_mock_ubic_bloqueada a proposito: una
+         -- medida de observabilidad no debe depender de la misma tabla de
+         -- staging que el reset borra.
          SELECT 0, 0, 0, COUNT(*)
-           FROM bdm_tempo.v_mock_relacion_persona_ubicacion
+           FROM bdm_stage.relacion_persona_ubicacion
           WHERE COALESCE(bloqueado, 0) = 1 ) r16;
 
   -- R1-07. El baseline es verificable solo si el universo TIENE los tres
@@ -1051,9 +1068,12 @@ BEGIN
           GROUP BY hija
          HAVING COUNT(DISTINCT regla) > 1 ) g3;
 
-  -- G-04. No hay dato: el seed nunca escribe bloqueado y la vista mock lo fija
-  -- en CAST(0 AS SMALLINT) en sus dos ramas, igual que la real. El filtro esta
-  -- puesto en los insumos pero nada lo ejercita.
+  -- G-04. ESTE COMENTARIO ERA UNA NOTA ENVEJECIDA: decia que "el seed nunca
+  -- escribe bloqueado", y eso dejo de ser cierto con SLCOPRBA-1355, que
+  -- sembro el ARQ 59 justo para ejercitar el filtro. El dato existe.
+  -- Fase 1: se cuenta sobre la tabla base y no sobre la vista, que desde que
+  -- lee la base materializada -- filtrada por COALESCE(bloqueado, 0) = 0 --
+  -- solo puede devolver 0.
   INSERT INTO bdm_datos.cert_resultado
     (lote, modo, criterio, estado, detalle, fecha_hora, usuario_bd)
   SELECT p_lote, p_fase, 'G-04',
@@ -1061,7 +1081,7 @@ BEGIN
          'direcciones bloqueadas en el universo=' || CAST(COUNT(*) AS VARCHAR)
            || '. Con 0 el filtro de los insumos no se puede afirmar.',
          GETDATE(), CURRENT_USER
-  FROM   bdm_tempo.v_mock_relacion_persona_ubicacion
+  FROM   bdm_stage.relacion_persona_ubicacion
   WHERE  COALESCE(bloqueado, 0) = 1;
 
   -- G-05. Trazabilidad completa de cada unificacion.

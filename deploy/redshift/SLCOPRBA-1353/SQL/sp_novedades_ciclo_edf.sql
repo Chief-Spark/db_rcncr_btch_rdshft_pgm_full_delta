@@ -81,6 +81,11 @@ BEGIN
     CALL bdm_datos.sp_rcn_ctl_nov_abrir(v_modo, v_lote, v_fecha,
                                      v_watermark, v_bootstrap, v_corrida_id);
 
+    -- Fase 1: la foto de la base, una vez por lote. Idempotente por lote, de
+    -- modo que llamarlo aqui tambien es gratis; la nota larga esta en
+    -- 16_sp_unificacion_ciclo.sql.
+    CALL bdm_datos.sp_preparar_base_contacto_edf(v_lote);
+
     -- ---------- dominio UBICACION ----------
     CALL bdm_datos.sp_rcn_ctl_nov_etapa_marcar(v_corrida_id, v_lote, 'ubicacion',
                                             'en proceso', NULL, NULL, NULL, NULL, NULL);

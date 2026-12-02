@@ -130,6 +130,11 @@ BEGIN
       FROM bdm_stage.mock_ord_control
      WHERE fecha_hora_inicio = v_inicio AND lote = v_lote;
 
+    -- Fase 1: la foto de la base, una vez por lote. Idempotente por lote, de
+    -- modo que llamarlo aqui tambien es gratis; la nota larga esta en
+    -- 16_sp_unificacion_ciclo.sql.
+    CALL bdm_datos.sp_preparar_base_contacto_mock(v_lote);
+
     BEGIN
     -- ---- preparar ----------------------------------------------------------
     v_etapa_actual := 'preparar';
