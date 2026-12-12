@@ -209,6 +209,7 @@ BEGIN
          AND b.cod_dw_municipio          = e.cod_dw_municipio
          AND b.cod_dw_persona_ubic      <> e.cod_dw_persona_ubic
          AND b.complemento              <> e.complemento );
+  ANALYZE bdm_tempo.stg_motor_dif_base;
 
   -- (2) Tmp_Unificacion_E062_C (linea 4844): el predicado de 'D9'.
   --     Ninguna nomenclatura coincide en ninguna combinacion, los niveles
@@ -248,6 +249,7 @@ BEGIN
       AND COALESCE(a.nivel_pri, -1) <> COALESCE(b.nivel_sec, -2)
   ) z
   WHERE z.rn = 1;
+  ANALYZE bdm_tempo.stg_motor_dif_cand;
 
   -- (3) Tmp_Unificacion_E062_C1 (linea 4907): la suma de frecuencias del
   --     diccionario para cada direccion. Mismo join que usa esc4.
@@ -262,6 +264,7 @@ BEGIN
    AND dc.id_buro_persona = c.id_buro_persona
    AND UPPER(COALESCE(c.complemento, '')) LIKE '%' || dc.nomenclatura || '%'
   GROUP BY 1;
+  ANALYZE bdm_tempo.stg_motor_dif_conteo;
 
   -- (4) Tmp_Unificacion_E062_D (linea 4969): la clave de orden de la fusion.
   --     ID = (conteo + 10000000) + fecha_como_entero.
@@ -289,6 +292,7 @@ BEGIN
   FROM bdm_tempo.stg_motor_dif_cand c
   LEFT JOIN bdm_tempo.stg_motor_dif_conteo n
     ON n.cod_dw_persona_ubic = c.cod_dw_persona_ubic;
+  ANALYZE bdm_tempo.stg_motor_dif_orden;
 
   -- (5) Tmp_Unificacion_E062_E (linea 5034), primer WITH RECURSIVE: la fusion
   --     de los complementos del grupo, por ID DESCENDENTE.
@@ -311,6 +315,7 @@ BEGIN
   FROM bdm_tempo.stg_motor_dif_orden o
   GROUP BY 1, 2, 3, 4, 5
   HAVING COUNT(*) > 1;
+  ANALYZE bdm_tempo.stg_motor_dif_fusion;
 
   -- (6) Tmp_Unificacion_E062_EA (linea 5131): descomposicion de la fusion en
   --     componentes del diccionario, con su nivel.
@@ -342,6 +347,7 @@ BEGIN
    AND UPPER(f.complemento_fusion) LIKE '%' || dc.nomenclatura || '%'
   LEFT JOIN bdm_datos.nomenclatura nom
     ON nom.nomenclatura = COALESCE(NULLIF(dc.nomen, ''), dc.nomenclatura);
+  ANALYZE bdm_tempo.stg_motor_dif_componentes;
 
   -- (7) Tmp_Unificacion_E062_EB (linea 5190), segundo WITH RECURSIVE: el
   --     complemento final, reordenado por (nivel, valor) ASCENDENTE y sin
@@ -359,6 +365,7 @@ BEGIN
       WITHIN GROUP (ORDER BY c.nivel_complemento, c.valor_num, c.nomenclatura) AS nuevo_complemento
   FROM bdm_tempo.stg_motor_dif_componentes c
   GROUP BY 1, 2, 3, 4, 5;
+  ANALYZE bdm_tempo.stg_motor_dif_nueva_nomen;
 
   -- (8) La CABEZA del grupo: el miembro de ID mas alto, que es el que encabeza
   --     la cadena del legado (T1 de la recursion). De el se heredan los
@@ -384,6 +391,7 @@ BEGIN
     FROM bdm_tempo.stg_motor_dif_orden o
   ) z
   WHERE z.rn = 1;
+  ANALYZE bdm_tempo.stg_motor_dif_cabeza;
 
   -- (9) Tmp_Unificacion_E062_F (linea 5329), rama ROW_U = -99: una fila por
   --     direccion NUEVA.
@@ -426,6 +434,7 @@ BEGIN
     ON i.cod_dw_persona_ubic = cab.cod_dw_persona_ubic
   JOIN bdm_tempo.v_xpm_direccion_fisica dfc
     ON dfc.cod_dw_direccion_fisica = cab.cod_dw_direccion_fisica;
+  ANALYZE bdm_tempo.stg_motor_dif_insumo;
 
   -- ----------------------------------------------------------------------
   -- (10) PERSISTENCIA DE LA DIRECCION GENERADA
@@ -506,6 +515,7 @@ BEGIN
     o.cod_dw_municipio,
     o.cod_dw_persona_ubic AS miembro
   FROM bdm_tempo.stg_motor_dif_orden o;
+  ANALYZE bdm_tempo.stg_motor_dif_miembros;
 
   CREATE TABLE bdm_tempo.stg_motor_dif_persist
   DISTSTYLE KEY DISTKEY(cod_dw_persona_ubic)
@@ -525,6 +535,7 @@ BEGIN
     AND s.texto_ubicacion           = m.texto_ubicacion
     AND s.cod_dw_tipo_ubicacion_dir = m.cod_dw_tipo_ubicacion_dir
     AND s.cod_dw_municipio          = m.cod_dw_municipio;
+  ANALYZE bdm_tempo.stg_motor_dif_persist;
 
   IF p_modo = 'FULL' THEN
     -- El TRUNCATE lo hizo el orquestador al inicio de la corrida. Se usa

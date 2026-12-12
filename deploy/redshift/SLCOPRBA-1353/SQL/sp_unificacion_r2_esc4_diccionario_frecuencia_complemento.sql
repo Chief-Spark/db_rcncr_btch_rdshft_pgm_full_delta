@@ -26,6 +26,7 @@ BEGIN
    AND a.cod_dw_municipio = b.cod_dw_municipio
    AND a.cod_dw_persona_ubic <> b.cod_dw_persona_ubic
    AND a.complemento <> b.complemento;
+  ANALYZE bdm_tempo.stg_regla2_e04;
 
   CREATE TABLE bdm_tempo.stg_regla2_e04_a
   DISTSTYLE KEY DISTKEY(id_buro_persona)
@@ -37,6 +38,7 @@ BEGIN
   FROM bdm_tempo.stg_regla2_e04 a
   LEFT JOIN bdm_datos.nomenclatura nmc1
     ON a.complemento LIKE TRIM(nmc1.nomenclatura) || ' %';
+  ANALYZE bdm_tempo.stg_regla2_e04_a;
 
   CREATE TABLE bdm_tempo.stg_regla2_e04_c1
   DISTSTYLE KEY DISTKEY(cod_dw_persona_ubic)
@@ -55,6 +57,7 @@ BEGIN
     GROUP BY 1
   ) t2
     ON t1.cod_dw_persona_ubic = t2.cod_dw_persona_ubic;
+  ANALYZE bdm_tempo.stg_regla2_e04_c1;
 
   -- Esc4: solo unifica si un unico RPU tiene conteo maximo en diccionario (R2_EMPATE excluido)
   CREATE TABLE bdm_tempo.stg_regla2_e04_ganador
@@ -87,6 +90,7 @@ BEGIN
    AND COALESCE(c.conteo, 0) = mx.max_conteo
   GROUP BY 1, 2, 3, 4
   HAVING COUNT(*) = 1;
+  ANALYZE bdm_tempo.stg_regla2_e04_ganador;
 
   CREATE TABLE bdm_tempo.stg_regla2_e04_e
   DISTSTYLE KEY DISTKEY(cod_dw_persona_ubic)
@@ -168,6 +172,7 @@ BEGIN
    AND g.texto_ubicacion = mx.texto_ubicacion
    AND g.cod_dw_tipo_ubicacion_dir = mx.cod_dw_tipo_ubicacion_dir
    AND g.cod_dw_municipio = mx.cod_dw_municipio;
+  ANALYZE bdm_tempo.stg_regla2_e04_e;
 
   -- Persistencia condicional al modo (Tarea 6.1, Req 5.1..5.6).
   -- 1) Materializar el resultado de la regla (SELECT DISTINCT, Req 5.5).
@@ -184,6 +189,7 @@ BEGIN
     1 AS severidad,
     LEFT(CURRENT_USER,30) AS usuario_bd
   FROM bdm_tempo.stg_regla2_e04_e;
+  ANALYZE bdm_tempo.sp_unificacion_r2_esc4_diccionario_frecuencia_complemento_persist;
 
   IF p_modo = 'FULL' THEN
     -- FULL: el TRUNCATE lo hizo el orquestador una vez al inicio de la corrida.

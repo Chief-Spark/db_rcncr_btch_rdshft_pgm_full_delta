@@ -30,6 +30,7 @@ BEGIN
     -- (Unificacion.sql:2210 y :2393), no un numero. El espejo mock conserva
     -- el '3' porque sus semillas lo siembran asi (seed_mock_matriz_r2.sql:43).
     AND COALESCE(TRIM(rpu.cod_tipo_ident_fte), '') <> '2';
+  ANALYZE bdm_tempo.stg_regla2_e03;
 
   CREATE TABLE bdm_tempo.stg_regla2_e03_a
   DISTSTYLE KEY DISTKEY(id_buro_persona)
@@ -66,6 +67,7 @@ BEGIN
       ON b.complemento LIKE nmc2.nomenclatura || '%'
     WHERE nmc1.nomenclatura = nmc2.nomenclatura
   ) u1;
+  ANALYZE bdm_tempo.stg_regla2_e03_a;
 
   CREATE TABLE bdm_tempo.stg_regla2_e03_e1
   DISTSTYLE KEY DISTKEY(cod_dw_persona_ubic)
@@ -94,6 +96,7 @@ BEGIN
    AND a.cod_dw_municipio = mx.cod_dw_municipio
    AND a.nomenclatura = mx.nomenclatura
    AND a.orden = mx.max_orden;
+  ANALYZE bdm_tempo.stg_regla2_e03_e1;
 
   -- Persistencia condicional al modo (Tarea 6.1, Req 5.1..5.6).
   -- 1) Materializar el resultado de la regla (SELECT DISTINCT, Req 5.5).
@@ -110,6 +113,7 @@ BEGIN
     1 AS severidad,
     LEFT(CURRENT_USER, 30) AS usuario_bd
   FROM bdm_tempo.stg_regla2_e03_e1;
+  ANALYZE bdm_tempo.sp_unificacion_r2_esc3_sin_nit_misma_nomenclatura_persist;
 
   IF p_modo = 'FULL' THEN
     -- FULL: el TRUNCATE lo hizo el orquestador una vez al inicio de la corrida.

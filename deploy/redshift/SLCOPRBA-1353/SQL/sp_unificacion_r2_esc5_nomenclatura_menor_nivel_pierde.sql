@@ -24,6 +24,7 @@ BEGIN
    AND a.cod_dw_municipio = b.cod_dw_municipio
    AND a.cod_dw_persona_ubic <> b.cod_dw_persona_ubic
    AND a.complemento <> b.complemento;
+  ANALYZE bdm_tempo.stg_regla2_e05;
 
   CREATE TABLE bdm_tempo.stg_regla2_e05_a
   DISTSTYLE KEY DISTKEY(id_buro_persona)
@@ -35,6 +36,7 @@ BEGIN
   FROM bdm_tempo.stg_regla2_e05 a
   LEFT JOIN bdm_datos.nomenclatura nmc1
     ON a.complemento LIKE TRIM(nmc1.nomenclatura) || ' %';
+  ANALYZE bdm_tempo.stg_regla2_e05_a;
 
   -- SLCOPRBA-1355: UN SOLO PADRE POR HIJA.
   --
@@ -91,6 +93,7 @@ BEGIN
       AND a.nomenclatura_pri <> b.nomenclatura_pri
   ) r
   WHERE rn = 1;
+  ANALYZE bdm_tempo.stg_regla2_e05_pares;
 
   -- Persistencia condicional al modo (Tarea 6.1, Req 5.1..5.6).
   -- 1) Materializar el resultado de la regla (SELECT DISTINCT, Req 5.5).
@@ -107,6 +110,7 @@ BEGIN
     1 AS severidad,
     LEFT(CURRENT_USER,30) AS usuario_bd
   FROM bdm_tempo.stg_regla2_e05_pares;
+  ANALYZE bdm_tempo.sp_unificacion_r2_esc5_nomenclatura_menor_nivel_pierde_persist;
 
   IF p_modo = 'FULL' THEN
     -- FULL: el TRUNCATE lo hizo el orquestador una vez al inicio de la corrida.

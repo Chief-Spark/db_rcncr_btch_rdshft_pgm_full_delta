@@ -197,6 +197,7 @@ BEGIN
     -- (Unificacion.sql:2210 y :2393), no un numero. El espejo mock conserva
     -- el '3' porque sus semillas lo siembran asi (seed_mock_matriz_r2.sql:43).
     AND COALESCE(TRIM(i.cod_tipo_ident_fte), '') = '2';
+  ANALYZE bdm_tempo.stg_motor_nit_base;
 
   -- (1b) Tmp_Unificacion_E03_B (linea 703): los que tienen con quien
   --      emparejarse. Aqui el PADRE todavia NO esta elegido -- en el legado
@@ -215,6 +216,7 @@ BEGIN
                     AND b.nomen_pri                 = a.nomen_pri
                     AND b.cod_dw_persona_ubic      <> a.cod_dw_persona_ubic
                     AND b.complemento              <> a.complemento );
+  ANALYZE bdm_tempo.stg_motor_nit_cand;
 
   -- (2) Tmp_Unificacion_E03_B1 (linea 787): descomposicion en componentes de
   --     las direcciones implicadas. Es el insumo de MDIR, asi que se calcula
@@ -237,6 +239,7 @@ BEGIN
    AND UPPER(COALESCE(e.complemento, '')) LIKE '%' || dc.nomenclatura || '%'
   LEFT JOIN bdm_datos.nomenclatura cat
     ON cat.nomenclatura = dc.nomen;
+  ANALYZE bdm_tempo.stg_motor_nit_componentes;
 
   -- (3) Tmp_Unificacion_E03_Bx (linea 891): MDIR, como clave comparable.
   -- Un LISTAGG por subconsulta a proposito: Redshift no admite LISTAGG junto a
@@ -269,6 +272,7 @@ BEGIN
     GROUP BY 1
   ) v
     ON v.cod_dw_persona_ubic = n.cod_dw_persona_ubic;
+  ANALYZE bdm_tempo.stg_motor_nit_mdir;
 
   -- (4) Tmp_Unificacion_E051_P / E051_H (lineas 1337 y 1405): el padre es
   --     MDIR = 1 y las hijas el resto. Una direccion sin entrada en el
@@ -289,6 +293,7 @@ BEGIN
   FROM bdm_tempo.stg_motor_nit_cand a
   LEFT JOIN bdm_tempo.stg_motor_nit_mdir m
     ON m.cod_dw_persona_ubic = a.cod_dw_persona_ubic;
+  ANALYZE bdm_tempo.stg_motor_nit_grupo;
 
   CREATE TABLE bdm_tempo.stg_motor_nit_pares
   DISTSTYLE KEY DISTKEY(id_buro_persona)
@@ -307,6 +312,7 @@ BEGIN
    AND p.nomen_pri                 = h.nomen_pri
    AND p.orden = 1
   WHERE h.orden > 1;
+  ANALYZE bdm_tempo.stg_motor_nit_pares;
 
 
   -- (3) NUEVA_NOMENCLATURA: lo que aporta cada hijo y el padre no tiene.
@@ -327,6 +333,7 @@ BEGIN
                        FROM bdm_tempo.stg_motor_nit_componentes cp
                       WHERE cp.cod_dw_persona_ubic = p.ubic_padre
                         AND cp.nomen = ch.nomen );
+  ANALYZE bdm_tempo.stg_motor_nit_nueva_nomen;
 
   -- (4) Un componente por 'nomen' y por padre.
   CREATE TABLE bdm_tempo.stg_motor_nit_fusion
@@ -341,6 +348,7 @@ BEGIN
     FROM bdm_tempo.stg_motor_nit_nueva_nomen nn
   ) z
   WHERE z.pick = 1;
+  ANALYZE bdm_tempo.stg_motor_nit_fusion;
 
   -- (5) CL + Tmp_Unificacion_E03_C (lineas 1602-1621): una fila por PADRE.
   CREATE TABLE bdm_tempo.stg_motor_nit_insumo
@@ -399,6 +407,7 @@ BEGIN
     ON i.cod_dw_persona_ubic = pad.cod_dw_persona_ubic
   JOIN bdm_tempo.v_xpm_direccion_fisica dfp
     ON dfp.cod_dw_direccion_fisica = pad.cod_dw_direccion_fisica;
+  ANALYZE bdm_tempo.stg_motor_nit_insumo;
 
   -- ----------------------------------------------------------------------
   -- (6) PERSISTENCIA DE LA DIRECCION GENERADA
@@ -474,6 +483,7 @@ BEGIN
   SELECT ubic_padre, ubic_padre AS miembro FROM bdm_tempo.stg_motor_nit_pares
   UNION
   SELECT ubic_padre, ubic_hijo  AS miembro FROM bdm_tempo.stg_motor_nit_pares;
+  ANALYZE bdm_tempo.stg_motor_nit_miembros;
 
   CREATE TABLE bdm_tempo.stg_motor_nit_persist
   DISTSTYLE KEY DISTKEY(cod_dw_persona_ubic)
@@ -489,6 +499,7 @@ BEGIN
   FROM bdm_tempo.stg_motor_nit_miembros m
   JOIN bdm_tempo.stg_motor_nit_insumo s
     ON s.ubic_padre = m.ubic_padre;
+  ANALYZE bdm_tempo.stg_motor_nit_persist;
 
   IF p_modo = 'FULL' THEN
     -- El TRUNCATE lo hizo el orquestador al inicio de la corrida. Se usa

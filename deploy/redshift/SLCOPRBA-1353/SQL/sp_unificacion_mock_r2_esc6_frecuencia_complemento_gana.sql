@@ -28,6 +28,7 @@ BEGIN
    AND a.complemento LIKE '%' || dc.nomenclatura || '%'
    AND a.id_buro_persona = dc.id_buro_persona
   GROUP BY 1;
+  ANALYZE bdm_tempo.stg_mock_regla2_e06_freq;
 
   -- SLCOPRBA-1355 (C): UN SOLO PADRE POR HIJA.
   -- Antes este CREATE terminaba en 'WHERE fa.freq > fb.freq' y nada mas, de
@@ -85,6 +86,7 @@ BEGIN
     WHERE fa.freq > fb.freq
   )
   WHERE rn = 1;
+  ANALYZE bdm_tempo.stg_mock_regla2_e06_pares;
 
   -- Persistencia condicional al modo (Tarea 6.1, Req 5.1..5.6).
   -- 1) Materializar el resultado de la regla (SELECT DISTINCT, Req 5.5).
@@ -101,6 +103,7 @@ BEGIN
     1 AS severidad,
     LEFT(CURRENT_USER,30) AS usuario_bd
   FROM bdm_tempo.stg_mock_regla2_e06_pares;
+  ANALYZE bdm_tempo.sp_unificacion_mock_r2_esc6_frecuencia_complemento_gana_persist;
 
   IF p_modo = 'FULL' THEN
     -- FULL: el TRUNCATE lo hizo el orquestador una vez al inicio de la corrida.

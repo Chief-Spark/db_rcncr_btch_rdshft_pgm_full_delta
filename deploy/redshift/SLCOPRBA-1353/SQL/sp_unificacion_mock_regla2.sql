@@ -16,6 +16,10 @@ BEGIN
 
   -- Limpiar leftover de corridas fallidas (CREATE TABLE AS no es IF NOT EXISTS)
   DROP TABLE IF EXISTS bdm_tempo.stg_mock_regla2_insumo;
+  -- Fase 4: las dos de la poda. stg_mock_regla2_poda ya se borra tras el censo;
+  -- aqui se repite por si el censo no llego a correr.
+  DROP TABLE IF EXISTS bdm_tempo.stg_mock_regla2_insumo_base;
+  DROP TABLE IF EXISTS bdm_tempo.stg_mock_regla2_poda;
   DROP TABLE IF EXISTS bdm_tempo.stg_mock_regla2_esc1_pares;
   DROP TABLE IF EXISTS bdm_tempo.stg_mock_regla2_e1;
   DROP TABLE IF EXISTS bdm_tempo.stg_mock_regla2_esc2_pares;
@@ -108,10 +112,23 @@ BEGIN
   -- censo, y la diferencia importa: lo que no se ejecuta no da error, da cero
   -- en silencio.
   -- ------------------------------------------------------------------
+  -- Fase 4: EL CENSO SUMA LO PODADO, y por eso hay un GROUP BY de mas.
+  -- sp_unificacion_r2_preparar_insumo saca del insumo a las personas con UNA
+  -- sola fila, que no pueden emparejarse en ninguna etapa. Esas filas ya no
+  -- llegan a stg_mock_regla2_e2, de modo que sin esto el cubo SIN_PAREJA caeria y
+  -- perderiamos justo la medida que prueba que el port no tiene hueco.
+  -- Las dos poblaciones son DISJUNTAS -- una persona podada no esta en e2 --,
+  -- asi que SUM(personas) es exacto y no un COUNT(DISTINCT) aproximado.
+  -- Y la clasificacion no admite duda: una persona con una sola fila tiene un
+  -- grupo de un complemento, que es la definicion de SIN_PAREJA.
   DROP TABLE IF EXISTS bdm_tempo.stg_mock_regla2_censo;
   CREATE TABLE bdm_tempo.stg_mock_regla2_censo
   DISTSTYLE ALL
   AS
+  SELECT z.bucket,
+         SUM(z.direcciones) AS direcciones,
+         SUM(z.personas)    AS personas
+  FROM (
   SELECT b.bucket,
          COUNT(*)                          AS direcciones,
          COUNT(DISTINCT b.id_buro_persona) AS personas
@@ -173,7 +190,17 @@ BEGIN
                  WHERE id_padre IS NOT NULL ) pad
       ON pad.id_padre = e.cod_dw_persona_ubic
   ) b
+  GROUP BY 1
+  UNION ALL
+  SELECT CAST('SIN_PAREJA' AS VARCHAR(20)) AS bucket,
+         p.direcciones,
+         p.personas
+  FROM   bdm_tempo.stg_mock_regla2_poda p
+  WHERE  p.direcciones > 0
+  ) z
   GROUP BY 1;
+
+  DROP TABLE IF EXISTS bdm_tempo.stg_mock_regla2_poda;
 
   INSERT INTO bdm_datos.unif_escenario_censo_mock
     (lote, modo, n_id, escenario, ref_legado, direcciones, personas, fecha_hora, usuario_bd)
@@ -216,6 +243,10 @@ BEGIN
   DROP TABLE IF EXISTS bdm_tempo.stg_mock_regla2_censo;
 
   DROP TABLE IF EXISTS bdm_tempo.stg_mock_regla2_insumo;
+  -- Fase 4: las dos de la poda. stg_mock_regla2_poda ya se borra tras el censo;
+  -- aqui se repite por si el censo no llego a correr.
+  DROP TABLE IF EXISTS bdm_tempo.stg_mock_regla2_insumo_base;
+  DROP TABLE IF EXISTS bdm_tempo.stg_mock_regla2_poda;
   DROP TABLE IF EXISTS bdm_tempo.stg_mock_regla2_esc1_pares;
   DROP TABLE IF EXISTS bdm_tempo.stg_mock_regla2_e1;
   DROP TABLE IF EXISTS bdm_tempo.stg_mock_regla2_esc2_pares;

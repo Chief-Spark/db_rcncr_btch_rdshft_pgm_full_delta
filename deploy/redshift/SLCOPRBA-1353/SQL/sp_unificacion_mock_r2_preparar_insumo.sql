@@ -135,8 +135,12 @@ BEGIN
   ANALYZE bdm_tempo.stg_mock_regla2_driver;
 
   DROP TABLE IF EXISTS bdm_tempo.stg_mock_regla2_insumo;
+  DROP TABLE IF EXISTS bdm_tempo.stg_mock_regla2_insumo_base;
   DROP TABLE IF EXISTS bdm_tempo.stg_mock_regla2_e2;
-  CREATE TABLE bdm_tempo.stg_mock_regla2_insumo
+  -- Fase 4 (PDN, 7-9 dic): el insumo se construye COMPLETO aqui y se poda
+  -- justo debajo. El paso intermedio existe por el censo, no por gusto: lo
+  -- que se poda hay que contarlo ANTES de quitarlo.
+  CREATE TABLE bdm_tempo.stg_mock_regla2_insumo_base
   DISTSTYLE KEY DISTKEY(id_buro_persona)
   AS
   SELECT
@@ -208,6 +212,65 @@ BEGIN
   LEFT JOIN bdm_tempo.stg_mock_reporte_conteo rc
     ON rpu.cod_dw_persona_ubic = rc.cod_dw_persona_ubic
   GROUP BY 1,2,3,4,5,6,7,8,9,10,11,12,13;
+
+  ANALYZE bdm_tempo.stg_mock_regla2_insumo_base;
+
+  -- ------------------------------------------------------------------
+  -- LA PODA. Fase 4, medido en PDN el 7-9 de diciembre: la regla2 se llevo
+  -- 75.718 s, el 79% de las 26,5 h de la Unificacion.
+  --
+  -- UNA PERSONA CON UNA SOLA FILA NO PUEDE EMPAREJARSE CON NADIE, EN NINGUNA
+  -- DE LAS NUEVE ETAPAS, y aun asi se barre nueve veces. Los nueve escenarios
+  -- y motores son auto-joins dentro de la MISMA persona que ademas exigen dos
+  -- cod_dw_persona_ubic distintos; verificado uno por uno, no por muestra:
+  --   esc1/esc2  :26-30      esc3  :57,61 y :78,83
+  --   esc5       :21,25      esc6  :71,75
+  --   motor NIT  :211,216    motor NIVEL :198
+  --   motor DIF  :233,237    motor CRUCE :194,206,229
+  -- Y los motores no abren una puerta trasera: generan direcciones nuevas a
+  -- partir de un PAR, de modo que un solitario no puede disparar ninguno.
+  --
+  -- Medido en DEV: el censo daba "sin pareja posible" = 78.188 de 78.188.
+  -- ------------------------------------------------------------------
+  DROP TABLE IF EXISTS bdm_tempo.stg_mock_regla2_poda;
+  CREATE TABLE bdm_tempo.stg_mock_regla2_poda
+  DISTSTYLE ALL
+  AS
+  SELECT COUNT(*)                          AS direcciones,
+         COUNT(DISTINCT id_buro_persona)   AS personas
+  FROM   bdm_tempo.stg_mock_regla2_insumo_base
+  WHERE  id_buro_persona IN ( SELECT id_buro_persona
+                                FROM bdm_tempo.stg_mock_regla2_insumo_base
+                               GROUP BY 1
+                              HAVING COUNT(*) = 1 );
+
+  CREATE TABLE bdm_tempo.stg_mock_regla2_insumo
+  DISTSTYLE KEY DISTKEY(id_buro_persona)
+  AS
+  SELECT b.cod_dw_persona_ubic,
+         b.cod_pin_persona,
+         b.id_buro_persona,
+         b.cod_dw_tipo_ubicacion_dir,
+         b.cod_dw_ubic,
+         b.texto_ubicacion,
+         b.cod_dw_direccion_fisica,
+         b.complemento,
+         b.cod_dw_municipio,
+         b.numero_entidades_reportan,
+         b.fecha_relacion_persona_ubicaci,
+         b.cod_tipo_ident_fte,
+         b.lote
+  FROM   bdm_tempo.stg_mock_regla2_insumo_base b
+  WHERE  b.id_buro_persona IN ( SELECT id_buro_persona
+                                  FROM bdm_tempo.stg_mock_regla2_insumo_base
+                                 GROUP BY 1
+                                HAVING COUNT(*) > 1 );
+
+  ANALYZE bdm_tempo.stg_mock_regla2_insumo;
+
+  DROP TABLE IF EXISTS bdm_tempo.stg_mock_regla2_insumo_base;
+
+
 
 
 END;

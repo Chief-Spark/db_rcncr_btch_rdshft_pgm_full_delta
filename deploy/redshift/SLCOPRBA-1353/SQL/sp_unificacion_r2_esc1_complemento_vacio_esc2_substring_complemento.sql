@@ -33,6 +33,7 @@ BEGIN
       AND (b.complemento IS NULL OR LENGTH(b.complemento) = 0)
   )
   WHERE rn = 1;
+  ANALYZE bdm_tempo.stg_regla2_esc1_pares;
 
   CREATE TABLE bdm_tempo.stg_regla2_e1
   DISTSTYLE KEY DISTKEY(id_buro_persona)
@@ -60,6 +61,7 @@ BEGIN
   FROM bdm_tempo.stg_regla2_insumo a
   LEFT JOIN bdm_tempo.stg_regla2_esc1_pares b
     ON a.cod_dw_persona_ubic = b.cod_dw_persona_ubic;
+  ANALYZE bdm_tempo.stg_regla2_e1;
 
   CREATE TABLE bdm_tempo.stg_regla2_esc2_pares
   DISTSTYLE KEY DISTKEY(cod_dw_persona_ubic)
@@ -84,6 +86,7 @@ BEGIN
       AND LENGTH(b.complemento) > 0
   )
   WHERE rn = 1;
+  ANALYZE bdm_tempo.stg_regla2_esc2_pares;
 
   CREATE TABLE bdm_tempo.stg_regla2_e2
   DISTSTYLE KEY DISTKEY(id_buro_persona)
@@ -116,6 +119,7 @@ BEGIN
   FROM bdm_tempo.stg_regla2_e1 a
   LEFT JOIN bdm_tempo.stg_regla2_esc2_pares b
     ON a.cod_dw_persona_ubic = b.cod_dw_persona_ubic;
+  ANALYZE bdm_tempo.stg_regla2_e2;
 
   -- Persistencia condicional al modo (Tarea 6.1, Req 5.1..5.6).
   -- 1) Materializar el resultado de la regla (SELECT DISTINCT, Req 5.5).
@@ -134,6 +138,7 @@ BEGIN
   FROM bdm_tempo.stg_regla2_e2
   WHERE ind_unificacion = 'S'
     AND id_padre IS NOT NULL;
+  ANALYZE bdm_tempo.sp_unificacion_r2_esc1_complemento_vacio_esc2_substring_complemento_persist;
 
   IF p_modo = 'FULL' THEN
     -- FULL: el TRUNCATE lo hizo el orquestador una vez al inicio de la corrida.

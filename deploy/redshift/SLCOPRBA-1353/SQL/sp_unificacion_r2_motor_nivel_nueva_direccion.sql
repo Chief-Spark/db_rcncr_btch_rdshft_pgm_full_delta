@@ -172,6 +172,7 @@ BEGIN
   JOIN bdm_datos.nomenclatura nmc2
     ON UPPER(COALESCE(e.complemento, '')) LIKE '% ' || TRIM(nmc2.nomenclatura) || ' %'
   WHERE e.ind_unificacion = 'N';
+  ANALYZE bdm_tempo.stg_motor_niv_base;
 
   -- (2) Tmp_Unificacion_E051_C (linea 2385): las que tienen con quien
   --     emparejarse bajo el predicado del subcaso 1. El padre todavia NO esta
@@ -209,6 +210,7 @@ BEGIN
                 AND a.nivel_pri <> b.nivel_pri ) ) )
   ) z
   WHERE z.rn = 1;
+  ANALYZE bdm_tempo.stg_motor_niv_cand;
 
   -- (3) Tmp_Unificacion_E051_D1 (linea 2596): descomposicion en componentes.
   --     Es el insumo de MDIR, asi que va ANTES de elegir al padre.
@@ -230,6 +232,7 @@ BEGIN
    AND UPPER(COALESCE(e.complemento, '')) LIKE '%' || dc.nomenclatura || '%'
   LEFT JOIN bdm_datos.nomenclatura cat
     ON cat.nomenclatura = dc.nomen;
+  ANALYZE bdm_tempo.stg_motor_niv_componentes;
 
   -- (4) Tmp_Unificacion_E051_Dx (linea 2692): MDIR, como clave comparable.
   -- Un LISTAGG por subconsulta a proposito: Redshift no admite LISTAGG junto a
@@ -257,6 +260,7 @@ BEGIN
     GROUP BY 1
   ) v
     ON v.cod_dw_persona_ubic = n.cod_dw_persona_ubic;
+  ANALYZE bdm_tempo.stg_motor_niv_mdir;
 
   -- (5) Tmp_Unificacion_E051_P / E051_H (lineas 3157 y 3193). La particion es
   --     la del legado: (cod_dw_ubic, id_buro_persona, tipo de ubicacion). Una
@@ -277,6 +281,7 @@ BEGIN
   FROM bdm_tempo.stg_motor_niv_cand a
   LEFT JOIN bdm_tempo.stg_motor_niv_mdir m
     ON m.cod_dw_persona_ubic = a.cod_dw_persona_ubic;
+  ANALYZE bdm_tempo.stg_motor_niv_grupo;
 
   -- Tmp_Unificacion_E051_codigo (linea 3262): P LEFT JOIN H por
   -- (cod_dw_ubic, id_buro_persona, tipo de ubicacion).
@@ -295,6 +300,7 @@ BEGIN
    AND p.cod_dw_tipo_ubicacion_dir = h.cod_dw_tipo_ubicacion_dir
    AND p.orden = 1
   WHERE h.orden > 1;
+  ANALYZE bdm_tempo.stg_motor_niv_pares;
 
   -- (6) NUEVA_NOMENCLATURA: lo que aporta cada hijo y el padre no tiene.
   CREATE TABLE bdm_tempo.stg_motor_niv_nueva_nomen
@@ -314,6 +320,7 @@ BEGIN
                        FROM bdm_tempo.stg_motor_niv_componentes cp
                       WHERE cp.cod_dw_persona_ubic = p.ubic_padre
                         AND cp.nomen = ch.nomen );
+  ANALYZE bdm_tempo.stg_motor_niv_nueva_nomen;
 
   -- (7) Un componente por 'nomen' y por padre. Cuando varios hijos aportan el
   --     mismo token se conserva el del hijo de menor cod_dw_persona_ubic.
@@ -329,6 +336,7 @@ BEGIN
     FROM bdm_tempo.stg_motor_niv_nueva_nomen nn
   ) z
   WHERE z.pick = 1;
+  ANALYZE bdm_tempo.stg_motor_niv_fusion;
 
   -- (8) Tmp_Unificacion_E051_E (linea 3426): una fila por PADRE.
   CREATE TABLE bdm_tempo.stg_motor_niv_insumo
@@ -387,6 +395,7 @@ BEGIN
     ON i.cod_dw_persona_ubic = pad.cod_dw_persona_ubic
   JOIN bdm_tempo.v_xpm_direccion_fisica dfp
     ON dfp.cod_dw_direccion_fisica = pad.cod_dw_direccion_fisica;
+  ANALYZE bdm_tempo.stg_motor_niv_insumo;
 
   -- ----------------------------------------------------------------------
   -- (9) PERSISTENCIA DE LA DIRECCION GENERADA
@@ -463,6 +472,7 @@ BEGIN
   SELECT ubic_padre, ubic_padre AS miembro FROM bdm_tempo.stg_motor_niv_pares
   UNION
   SELECT ubic_padre, ubic_hijo  AS miembro FROM bdm_tempo.stg_motor_niv_pares;
+  ANALYZE bdm_tempo.stg_motor_niv_miembros;
 
   CREATE TABLE bdm_tempo.stg_motor_niv_persist
   DISTSTYLE KEY DISTKEY(cod_dw_persona_ubic)
@@ -478,6 +488,7 @@ BEGIN
   FROM bdm_tempo.stg_motor_niv_miembros m
   JOIN bdm_tempo.stg_motor_niv_insumo s
     ON s.ubic_padre = m.ubic_padre;
+  ANALYZE bdm_tempo.stg_motor_niv_persist;
 
   IF p_modo = 'FULL' THEN
     -- El TRUNCATE lo hizo el orquestador al inicio de la corrida. Se usa
