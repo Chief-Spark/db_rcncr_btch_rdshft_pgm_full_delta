@@ -196,6 +196,17 @@ BEGIN
   -- ciudad, departamento, DANE y geo desde ahi. En el legado esas columnas
   -- vienen en la propia fila.
   --
+  -- Y SE DEDUPLICA POR LA LLAVE PROPIA, QUE NO ES PARANOIA: MEDIDO.
+  -- La fuente repite filas. En el mock bdm_stage.contacto_canal trae 25.000
+  -- filas para 24.400 llaves distintas -- 600 duplicados EXACTOS que siembran
+  -- seed_mock_matriz.sql y seed_mock_matriz_ord.sql, defecto preexistente que
+  -- nadie habia visto porque el Ordenamiento, su unico lector, agrupa. En la
+  -- via real el riesgo es el mismo y por otra via: la vista encadena
+  -- xpm -> xpm_location -> contactinformations sin agrupar, de modo que un
+  -- mismo contacto que cuelgue de dos location aparece dos veces con el mismo
+  -- (id, index). Sin esta ventana, mat_info_ubicacion.id dejaba de ser unico
+  -- y el UPSERT del cargador se volvia no determinista.
+  --
   -- LA LLAVE ES LA PROPIA DEL CONTACTO (cod_dw_contacto_propio, D-ORD-10), no
   -- la de la direccion: cod_dw_persona_ubic de v_xpm_contacto_canal apunta a
   -- la direccion del reporte a proposito, y con ella mat_info_ubicacion.id
@@ -241,7 +252,14 @@ BEGIN
          d.cod_tipo_ident_fte,
          d.ind_unificacion,
          d.bloqueado
-  FROM   bdm_tempo.v_xpm_contacto_canal cc
+  FROM   ( SELECT c0.cod_dw_contacto_propio,
+                  c0.cod_dw_persona_ubic,
+                  c0.canal,
+                  c0.valor_contacto,
+                  ROW_NUMBER() OVER (
+                    PARTITION BY c0.cod_dw_contacto_propio
+                    ORDER BY c0.cod_dw_persona_ubic, c0.canal ) AS rn
+             FROM bdm_tempo.v_xpm_contacto_canal c0 ) cc
   INNER JOIN ( SELECT dd.*,
                       ROW_NUMBER() OVER (
                         PARTITION BY dd.cod_dw_persona_ubic
@@ -256,7 +274,8 @@ BEGIN
                GROUP BY 1, 2 ) pc
          ON  pc.cod_dw_persona_ubic = cc.cod_dw_persona_ubic
          AND pc.canal               = cc.canal
-  WHERE  cc.canal IS NOT NULL
+  WHERE  cc.rn = 1
+    AND  cc.canal IS NOT NULL
     AND  cc.canal <> 'DIR'
     AND  NULLIF(TRIM(cc.valor_contacto), '') IS NOT NULL;
 

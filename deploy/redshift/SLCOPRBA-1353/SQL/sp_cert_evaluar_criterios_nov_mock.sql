@@ -203,11 +203,15 @@ BEGIN
   FROM bdm_tempo.stg_cert_nov_base z;
 
   -- ---------- NOV-UB-07: la columna CLASE ----------
-  -- El universo mock de relacion_persona_ubicacion son SOLO direcciones: los
-  -- telefonos, celulares y correos viven en contacto_canal, que es otra tabla
-  -- y otro grano. Por eso se espera DIR en todas las filas, y las otras tres
-  -- clases quedan sin ejercitar hasta que se traiga contacto_canal como filas
-  -- adicionales. Esta escrito en el SP y aqui se mide.
+  -- SLCOPRBA-1450: ESTE TEXTO DECIA QUE EN EL MOCK SOLO HAY DIRECCIONES Y YA
+  -- ES FALSO. Decia que los telefonos, celulares y correos quedaban "sin
+  -- ejercitar hasta que se traiga contacto_canal como filas adicionales".
+  -- Eso ya se hizo (tanda B), y ademas el seed los tenia sembrados desde
+  -- siempre: seed_mock_matriz.sql:347 cruza contact_type 4, 9 y 10, de modo
+  -- que la bateria ejercita las cuatro clases sin sembrar nada nuevo.
+  -- Medido en el banco: DIR 9.600, TEL 6.800, CEL 7.500, EMAIL 7.400.
+  -- El criterio no cambia -- sigue midiendo que la clase este en el dominio
+  -- de cuatro valores -- y ahora el dominio se recorre entero.
   INSERT INTO bdm_datos.cert_resultado_nov
     (lote, modo, criterio, estado, detalle, fecha_hora, usuario_bd)
   SELECT p_lote, p_fase, 'NOV-UB-07',
@@ -221,7 +225,7 @@ BEGIN
            || ', CEL=' || CAST(COALESCE(SUM(CASE WHEN z.clase = 'CEL' THEN 1 ELSE 0 END), 0) AS VARCHAR)
            || ', EMAIL=' || CAST(COALESCE(SUM(CASE WHEN z.clase = 'EMAIL' THEN 1 ELSE 0 END), 0) AS VARCHAR)
            || ', fuera de dominio=' || CAST(COALESCE(SUM(CASE WHEN z.clase NOT IN ('CEL','EMAIL','DIR','TEL') THEN 1 ELSE 0 END), 0) AS VARCHAR)
-           || '. En el mock solo hay direcciones: las otras tres clases esperan a contacto_canal',
+           || '. Las cuatro clases se ejercitan desde la tanda B: DIR de la RPU y TEL/CEL/EMAIL de contacto_canal',
          GETDATE(), CURRENT_USER
   FROM bdm_tempo.stg_cert_nov_base z;
 

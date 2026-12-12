@@ -3062,3 +3062,132 @@ Los otros dos bloques son **M2** (el plan de la R1 con la forma nueva, contra
 los 29 broadcast y los cuatro escaneos de la Fase 0) y **M4** (el tamano de las
 dos proyecciones, que dice si el `DISTKEY` de la base esta bien elegido). **Los
 cuatro son de solo lectura y tres son `EXPLAIN`: no ejecutan nada.**
+
+## La tanda B: los canales entran como filas, y la clase deja de mentir (2026-12-12)
+
+**HECHA Y VERIFICADA POR HUELLA EN EL BANCO; EN REDSHIFT REAL NO ESTA MEDIDA.**
+`mat_info_ubicacion.clase` decia `TEL` sobre direcciones judiciales y
+comerciales, y no habia **ni una** fila de telefono, celular o correo. Lo cazo
+una consulta del usuario: `clase = 'TEL'` con `CR 110 B NO. 136 A 64` dentro.
+
+**EL DEFECTO ERAN TRES SALTOS Y NINGUNO ESTABA EN EL PORT DE NOVEDADES.**
+
+| Donde | Que hacia |
+|---|---|
+| `02_vistas_insumo_edf_views.sql:93-95` | `contacttype '8'` (comercial) -> **5**, `'7'` (legal) -> **4**, que son codigos de `tipo_ubicacion_dir`: **4 = JUD, 5 = CCL** |
+| `:472` | reexpone esa columna sin el sufijo: `cod_dw_tipo_ubicacion_dir AS cod_dw_tipo_ubicacion` |
+| `sp_novedades_ubicacion_edf.sql`, etapa 3 | la leia como el catalogo de CANAL del legado, con `IN (4, 5) THEN 'Telefono'` |
+
+**EL LEGADO TIENE DOS COLUMNAS Y DOS JOINS**, y ahi estaba la fusion: el canal
+sale de `V_TIPO_UBICACION` por `UEZ.COD_DW_TIPO_UBICACION`
+(`Novedad.sql:7678`) y el tipo de direccion de `V_TIPO_UBICACION_DIRECCION`
+por `UTP1.COD_DW_TIPO_UBICACION_DIR` (`:7682`). **El CASE de CLASE de nuestra
+etapa 9 (`:416-420`) y el de DATO (`:393-394`) son copia literal de
+`Novedad.sql:8367-8371` y `:8349`, y no se tocaron.**
+
+**CUATRO PIEZAS:**
+
+| # | Que |
+|---|---|
+| B1 | toda fila de la RPU es `Geografica`. Las ramas 9 y 10 eran **inalcanzables**: ese catalogo no tiene esos codigos |
+| B2 | `cod_dw_contacto_propio = FNV_HASH(id \|\| ':' \|\| index)` en las dos vistas de canal. **Se anade y no se cambia nada**, de modo que los cinco SP del Ordenamiento que ya las leen no se enteran |
+| B3 | `UNION ALL` desde `v_xpm_contacto_canal` con `canal <> 'DIR'`. La geografia se **hereda** de la direccion del mismo reporte (decision del usuario): es divergencia nuestra, no paridad |
+| B4 | la prioridad de cada canal sale de `rpu_orden_prioridad` por `(id, canal)`. **La rama de las direcciones NO se toca**: sigue con el `MIN` entre canales, para que ni una cambie de orden ni se pierda por no tener fila `DIR` |
+
+**SE UNE CONTRA LA TABLA DE DIRECCIONES YA DEPURADA, NO CONTRA LA RPU, y eso
+es lo que evita una regresion:** `v_xpm_relacion_persona_ubicacion` **no es
+unica** por `cod_dw_persona_ubic` -- lee `stg_base_contacto` sin agrupar -- y un
+`INNER JOIN` contra ella multiplicaria cada contacto por sus hermanas. Es el
+mismo fan-out que ya se pago al derivar la clase de esa vista (219.000 filas
+para 73.000 ids). De paso, los tres filtros del legado -- no bloqueada, no
+unificada, orden de prioridad no nulo -- se aplican **sin repetirlos**: la
+direccion ya los paso.
+
+### Dos defectos que el cambio destapo, y los dos eran silenciosos
+
+| Que | Por que no se veria |
+|---|---|
+| el `INNER JOIN` de los reportes iba por `e9.id`, y `v_xpm_reporte_relacion_persona_ubica` esta al grano de la **direccion** | se habria llevado **todas** las filas de canal de la etapa 2 -- la que lee `ubi_agregada` -- sin un error y sin perder una fila de la etapa 9. Hoy une por `cod_dw_persona_ubic_dir`, que para una direccion es el mismo valor |
+| el `flag_op` salia **NULL** para los canales en DELTA | `stg_nov_flag_op_ubica` se construye ANTES del `UNION ALL` y solo tiene filas de la RPU. La ventana se hereda de la direccion y la etiqueta `I`/`A` sale de la llave propia contra `mat_info_ubicacion` |
+
+### LA FUENTE DE CANALES REPITE FILAS, Y ESO NO ERA HIPOTESIS: ESTA MEDIDO
+
+**`bdm_stage.contacto_canal` trae 25.000 filas para 24.400 llaves distintas**
+-- 600 duplicados EXACTOS que siembran `seed_mock_matriz.sql` y
+`seed_mock_matriz_ord.sql`. **Defecto preexistente que nadie habia visto porque
+su unico lector, el Ordenamiento, agrupa.** Lo grito la tanda B: `NOV-UB-03` y
+`NOV-UB-14` salieron FAILED con `filas=31900, ids=31300, duplicadas=600`, y en
+DELTA2 el duplicado se **acumulaba** hasta 5.400 -- lo que de paso explicaba el
+sintoma raro de que los canales *crecieran* entre fases (TEL 7.000 -> 7.600 ->
+9.400).
+
+**Mi llave era correcta; lo que estaba mal era dar por hecho que la fuente no
+repite.** Resuelto con una ventana por `cod_dw_contacto_propio` en la rama B,
+**en el real tambien**: alli el riesgo es el mismo por otra via -- la vista
+encadena `xpm -> xpm_location -> contactinformations` sin agrupar, de modo que
+un contacto colgado de dos `location` aparece dos veces con el mismo
+`(id, index)`. Sin eso, `mat_info_ubicacion.id` dejaba de ser unico y el UPSERT
+del cargador se volvia no determinista.
+
+**LA LECCION, Y ES LA HERMANA DE TODAS LAS DE AQUI: una llave derivada es unica
+solo si su fuente no repite, y eso se MIDE, no se supone.**
+
+### El resultado, medido
+
+| | Antes | Despues |
+|---|---|---|
+| clases en `mat_info_ubicacion_mock` | `DIR` y un `TEL` que **eran direcciones** | **las cuatro**: DIR 9.600, TEL 6.800, CEL 7.500, EMAIL 7.400 |
+| dato en forma de su canal | TEL el **100% fuera** | DIR 9.600/9.600, EMAIL 7.400/7.400, CEL 7.400/7.500, TEL 6.700/6.800 |
+| `id` duplicados | 0 | **0** |
+| filas por fase | 31.900 / 33.300 / 36.700 | **31.300 en las tres** |
+| `mat_ubicacion_agregada_mock` | una clase util | 9.700 DIR / 6.800 TEL / 7.500 CEL / 7.400 EMAIL |
+
+**LOS 200 "FUERA DE FORMA" NO SON UN DEFECTO:** son `60444` y `31012`, de cinco
+digitos, que `seed_mock_matriz_ord.sql:607,801` siembra **a proposito** para
+ejercitar la gestion `NO VALIDA` del Ordenamiento.
+
+**Y LA UNIFICACION NO SE MOVIO, PROBADO CON UNA CORRIDA DE CONTROL Y NO CON UN
+RAZONAMIENTO.** `unificacion_direccion_mock` da **6.800 filas** y
+`c06a8a86ece7c257671f2e85568879c3` **con la tanda B y sin ella** -- la segunda
+corrida revirtio los dos SP a `a284c4b` sobre el mismo banco limpio. Titular:
+`bateria OK N=100`, cero FAILED en Unificacion, Ordenamiento y Novedades.
+
+**LA HUELLA DE LA TANDA A (`a03dee60...`) NO SE PUEDE COMPARAR CON ESTA**: son
+formulas distintas. Estuve a punto de leer esa diferencia como una regresion,
+que es la **septima medida de observabilidad equivocada** de esta bitacora y la
+segunda en la misma fase. Una huella solo compara dos corridas si las dos se
+calculan igual.
+
+### EL GENERADOR DEL ESPEJO ESTABA DESACTUALIZADO Y REGENERAR HABRIA ROTO EL MOCK
+
+`tools/gen_novedades_espejo_mock.py` **no tenia `stg_ubic_bloqueada`**, que la
+Fase 1 metio editando el espejo a mano: el mock habria quedado leyendo la tabla
+**REAL** de bloqueadas. Anadida, mas los dos nombres sin esquema que aparecen
+en comentarios. **Verificado que el generador reproduce el espejo anterior BYTE
+A BYTE desde el real anterior**, de modo que el diff del espejo es exactamente
+este cambio y nada mas.
+
+**La regla que queda: si un espejo se edita a mano, su generador queda mintiendo
+y el dano sale la proxima vez que alguien lo corra.** El generador se actualiza
+en el mismo commit que el espejo.
+
+### Que queda
+
+- **`NOV-UB-07` ya recorre el dominio entero** y su texto se corrigio: decia
+  *"en el mock solo hay direcciones"* y el seed los tenia sembrados desde
+  siempre (`seed_mock_matriz.sql:347` cruza `contact_type` 4, 9 y 10). **La
+  tanda B se certifica en mock sin sembrar nada nuevo**, al contrario de lo que
+  el plan asumia;
+- **el contrato de `mat_info_ubicacion` cambia de grano**: de una fila por
+  direccion a una por contacto. El consumidor del Batch tiene que saberlo
+  **antes**, no despues;
+- **tres divergencias abiertas, y hay que escribirlas como tales**: el reparto
+  TEL/CEL se infiere de la forma del numero y el legado lo lee de un catalogo;
+  la geografia de las filas de canal se **hereda** en vez de venir en la fila;
+  y `tipo`, `zona` e `indicativo` siguen en NULL por catalogos que no llegaron;
+- **la prioridad de las direcciones sigue con el `MIN` entre canales**, a
+  proposito. Es medible y es trabajo futuro;
+- **en DEV no esta medido.** El verificador lleva ya los bloques `5c` (la forma
+  del dato por clase, contada y no por muestra), `5d` (que el `id` siga siendo
+  unico) y `5e` (`mat_ubicacion_agregada` por clase):
+  `dt/docs/incidentes/fase4_verificacion_dev.sql`.
