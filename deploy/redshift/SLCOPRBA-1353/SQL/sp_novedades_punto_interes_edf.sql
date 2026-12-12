@@ -101,9 +101,17 @@ BEGIN
                   || '|' || d.cod_punto_interes_host)   AS id,
          d.nombre_punto_interes                         AS nombre,
          d.distancia_punto_interes                      AS distancia,
-         -- El valor CRUDO del contrato. El legado pone aqui la descripcion
-         -- del catalogo V_TIPO_PUNTO_INTERES, que no tenemos.
-         CAST(d.tipo_punto_interes AS VARCHAR(1000))    AS descripcion_tipo_punto_interes,
+         -- La descripcion del catalogo V_TIPO_PUNTO_INTERES, que el legado
+         -- pone aqui tal cual (Novedad.sql:4796). ENTREGADO EL 2026-12-12 y
+         -- persistido en 28_ddl_catalogo_tipo_pto_int.sql, 75 filas.
+         --   EL COALESCE CON EL CRUDO ES DIVERGENCIA DELIBERADA: el legado
+         --   no lo lleva. Sin el, un codigo que no case con el catalogo
+         --   dejaria la columna en NULL y el fallo seria invisible -- la
+         --   trampa que ya se pago con el catalogo de tipo de cuenta. Con
+         --   el, el valor crudo sobrevive y se ve en el dato.
+         CAST(COALESCE(tpi.descripcion_tipo_punto_interes,
+                       d.tipo_punto_interes) AS VARCHAR(1000))
+                                                        AS descripcion_tipo_punto_interes,
          d.cod_dw_ubic                                  AS ubicacion_id,
          CAST(NULL AS VARCHAR(1000))                    AS nombre_entidad,
          CAST(NULL AS VARCHAR(20))                      AS nit_entidad,
@@ -126,7 +134,14 @@ BEGIN
     ON u.cod_dw_ubic = d.cod_dw_ubic
   -- No multiplica: los 34 valor_fuente del catalogo son distintos entre si.
   LEFT JOIN bdm_datos.catalogo_hom_tipo_pto_int hpi
-    ON hpi.valor_fuente = d.tipo_punto_interes;
+    ON hpi.valor_fuente = d.tipo_punto_interes
+  -- Tampoco multiplica: los 75 Cod_Tipo_Punto_Interes_Host son distintos.
+  -- Es la MISMA llave que la homologacion, y no por casualidad: el legado
+  -- encadena V_TIPO_PUNTO_INTERES -> V_Hom_Tipo_Pto_Int_Linea por el Host
+  -- (Novedad.sql:4891), de modo que los 34 valor_fuente son un subconjunto
+  -- de estos 75.
+  LEFT JOIN bdm_datos.catalogo_tipo_pto_int tpi
+    ON tpi.cod_tipo_punto_interes_host = d.tipo_punto_interes;
 
 END;
 $$;
