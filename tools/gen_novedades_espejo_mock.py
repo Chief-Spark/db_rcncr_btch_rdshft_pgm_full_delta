@@ -25,12 +25,16 @@ SUST = [
     ("bdm_datos.mat_info_ubicacion",                    "bdm_datos.mat_info_ubicacion_mock"),
     ("bdm_tempo.stg_nov_ubica_etapa_9",                 "bdm_tempo.stg_nov_ubica_etapa_9_mock"),
     ("bdm_tempo.stg_nov_ubica_etapa_2",                 "bdm_tempo.stg_nov_ubica_etapa_2_mock"),
+    ("bdm_tempo.stg_ubic_bloqueada",                    "bdm_tempo.stg_mock_ubic_bloqueada"),
     ("bdm_tempo.stg_nov_flag_op_ubica",                 "bdm_tempo.stg_mock_nov_flag_op_ubica"),
     ("bdm_tempo.stg_nov_ubica_e1",                      "bdm_tempo.stg_mock_nov_ubica_e1"),
     ("bdm_tempo.stg_nov_ubica_e3",                      "bdm_tempo.stg_mock_nov_ubica_e3"),
     ("bdm_tempo.stg_nov_ubica_e4",                      "bdm_tempo.stg_mock_nov_ubica_e4"),
     ("bdm_tempo.stg_nov_ubica_e6",                      "bdm_tempo.stg_mock_nov_ubica_e6"),
     ("bdm_tempo.stg_nov_ubica_agr",                     "bdm_tempo.stg_mock_nov_ubica_agr"),
+
+    ("v_xpm_relacion_persona_ubicacion",                "v_mock_relacion_persona_ubicacion"),
+    ("stg_ubic_bloqueada",                              "stg_mock_ubic_bloqueada"),
 ]
 for a, b in SUST:
     cuerpo = cuerpo.replace(a, b)

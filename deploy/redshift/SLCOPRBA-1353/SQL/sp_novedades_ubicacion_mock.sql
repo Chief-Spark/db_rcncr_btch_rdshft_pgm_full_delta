@@ -83,8 +83,8 @@ BEGIN
   -- El MIN por cod_dw_persona_ubic replica lo que hace
   -- 04_vistas_insumo_ordenamiento_edf_views.sql:31-36.
   -- ------------------------------------------------------------
-  DROP TABLE IF EXISTS bdm_tempo.stg_mock_nov_ubica_e1;
-  CREATE TABLE bdm_tempo.stg_mock_nov_ubica_e1
+  DROP TABLE IF EXISTS bdm_tempo.stg_mock_nov_ubica_e1_dir;
+  CREATE TABLE bdm_tempo.stg_mock_nov_ubica_e1_dir
   DISTSTYLE KEY DISTKEY(cod_dw_persona_ubic)
   AS
   SELECT rpu.cod_dw_persona_ubic,
@@ -132,6 +132,113 @@ BEGIN
   WHERE  (rpu.ind_unificacion IS NULL OR rpu.ind_unificacion = 0)
     AND  blq.cod_dw_persona_ubic IS NULL
     AND  pu.orden_prioridad IS NOT NULL;
+
+  ANALYZE bdm_tempo.stg_mock_nov_ubica_e1_dir;
+
+  -- ------------------------------------------------------------
+  -- SLCOPRBA-1450 (tanda B): LOS CANALES ENTRAN COMO FILAS, NO COMO JOIN.
+  --
+  -- Hasta hoy toda fila de esta cadena era una DIRECCION, y la clase de
+  -- mat_info_ubicacion salia de cod_dw_tipo_ubicacion_dir leido como si fuera
+  -- el catalogo de canal: las direcciones judiciales (4) y comerciales (5)
+  -- aparecian como 'TEL' con una direccion dentro, y no habia ni una fila de
+  -- telefono, celular o correo. En el legado NO es el mismo catalogo: el canal
+  -- sale de V_TIPO_UBICACION por UEZ.COD_DW_TIPO_UBICACION (Novedad.sql:7678)
+  -- y el tipo de direccion de V_TIPO_UBICACION_DIRECCION por
+  -- UTP1.COD_DW_TIPO_UBICACION_DIR (:7682). Son dos columnas y dos joins.
+  --
+  -- Y EN EL LEGADO LOS CANALES SON FILAS DE LA UBICACION: su
+  -- UBICACION_ESTANDARIZADA guarda telefonos, celulares y correos junto a las
+  -- direcciones, de modo que Texto_Ubicacion de una fila de telefono ES el
+  -- telefono. En nuestro modelo la RPU solo tiene direcciones y los canales
+  -- viven en contacto_canal, que es otra tabla y otro grano: la unica forma
+  -- fiel es traerlos con UNION ALL.
+  --
+  -- POR QUE SE UNE CONTRA stg_nov_ubica_e1_dir Y NO CONTRA LA RPU, que es lo
+  -- que costaria una regresion: v_mock_relacion_persona_ubicacion NO es unica
+  -- por cod_dw_persona_ubic -- lee stg_base_contacto sin agrupar -- y un
+  -- INNER JOIN contra ella multiplicaria cada contacto por sus filas hermanas.
+  -- Es el mismo fan-out que ya se pago al derivar la clase de
+  -- v_xpm_contacto_canal (219.000 filas para 73.000 ids). Uniendo contra la
+  -- tabla de direcciones YA depurada se gana, de paso, que los tres filtros
+  -- del legado -- no bloqueada, no unificada y orden de prioridad no nulo --
+  -- se apliquen sin repetirlos, porque la direccion ya los paso.
+  --
+  -- Y SE DEDUPLICA CON ROW_NUMBER AUNQUE HOY NO HAGA FALTA: si esa tabla
+  -- trajera dos filas con el mismo cod_dw_persona_ubic, el join las
+  -- multiplicaria en silencio. Una fila por id, elegida de forma determinista.
+  --
+  -- LA GEOGRAFIA SE HEREDA DE LA DIRECCION DEL MISMO REPORTE (decision del
+  -- usuario, 2026-12-12), y es divergencia nuestra, no paridad: se hereda
+  -- porque el canal toma el cod_dw_ubic de su direccion y la etapa 3 resuelve
+  -- ciudad, departamento, DANE y geo desde ahi. En el legado esas columnas
+  -- vienen en la propia fila.
+  --
+  -- LA LLAVE ES LA PROPIA DEL CONTACTO (cod_dw_contacto_propio, D-ORD-10), no
+  -- la de la direccion: cod_dw_persona_ubic de v_xpm_contacto_canal apunta a
+  -- la direccion del reporte a proposito, y con ella mat_info_ubicacion.id
+  -- dejaria de ser unico. La de la direccion se arrastra aparte en
+  -- cod_dw_persona_ubic_dir, que es lo que une los reportes de la etapa 2.
+  --
+  -- EL ORDEN DE PRIORIDAD, POR CANAL. rpu_orden_prioridad guarda una fila por
+  -- (cod_dw_persona_ubic, canal) -- el Ordenamiento rankea DIR, TEL, CEL y EMA
+  -- por separado con sus cuatro SP de scoring -- y esta cadena lo colapsaba
+  -- con MIN. Cada canal toma el suyo. LA RAMA DE LAS DIRECCIONES NO SE TOCA:
+  -- sigue con el MIN entre canales, para que ni una direccion cambie de orden
+  -- ni se pierda por no tener fila 'DIR'. Queda anotado y es medible.
+  -- ------------------------------------------------------------
+  DROP TABLE IF EXISTS bdm_tempo.stg_mock_nov_ubica_e1;
+  CREATE TABLE bdm_tempo.stg_mock_nov_ubica_e1
+  DISTSTYLE KEY DISTKEY(cod_dw_persona_ubic)
+  AS
+  SELECT d.cod_dw_persona_ubic,
+         CAST(d.cod_dw_persona_ubic AS BIGINT)   AS cod_dw_persona_ubic_dir,
+         CAST(NULL AS VARCHAR(3))                AS canal_contacto,
+         CAST(NULL AS VARCHAR(200))              AS valor_contacto,
+         d.orden_prioridad,
+         d.cod_dw_ubic,
+         d.cod_dw_direccion_fisica,
+         d.cod_dw_tipo_ubicacion_dir,
+         d.id_buro_persona,
+         d.cod_pin_persona,
+         d.cod_tipo_ident_fte,
+         d.ind_unificacion,
+         d.bloqueado
+  FROM   bdm_tempo.stg_mock_nov_ubica_e1_dir d
+  UNION ALL
+  SELECT CAST(cc.cod_dw_contacto_propio AS BIGINT)       AS cod_dw_persona_ubic,
+         CAST(d.cod_dw_persona_ubic AS BIGINT)           AS cod_dw_persona_ubic_dir,
+         CAST(cc.canal AS VARCHAR(3))                    AS canal_contacto,
+         CAST(cc.valor_contacto AS VARCHAR(200))         AS valor_contacto,
+         COALESCE(pc.orden_prioridad, d.orden_prioridad) AS orden_prioridad,
+         d.cod_dw_ubic,
+         d.cod_dw_direccion_fisica,
+         d.cod_dw_tipo_ubicacion_dir,
+         d.id_buro_persona,
+         d.cod_pin_persona,
+         d.cod_tipo_ident_fte,
+         d.ind_unificacion,
+         d.bloqueado
+  FROM   bdm_tempo.v_mock_contacto_canal cc
+  INNER JOIN ( SELECT dd.*,
+                      ROW_NUMBER() OVER (
+                        PARTITION BY dd.cod_dw_persona_ubic
+                        ORDER BY dd.orden_prioridad, dd.cod_dw_ubic ) AS rn
+                 FROM bdm_tempo.stg_mock_nov_ubica_e1_dir dd ) d
+         ON  d.cod_dw_persona_ubic = cc.cod_dw_persona_ubic
+         AND d.rn = 1
+  LEFT JOIN ( SELECT cod_dw_persona_ubic, canal,
+                     MIN(orden_prioridad) AS orden_prioridad
+                FROM bdm_datos.rpu_orden_prioridad
+               WHERE canal IS NOT NULL
+               GROUP BY 1, 2 ) pc
+         ON  pc.cod_dw_persona_ubic = cc.cod_dw_persona_ubic
+         AND pc.canal               = cc.canal
+  WHERE  cc.canal IS NOT NULL
+    AND  cc.canal <> 'DIR'
+    AND  NULLIF(TRIM(cc.valor_contacto), '') IS NOT NULL;
+
+  ANALYZE bdm_tempo.stg_mock_nov_ubica_e1;
 
   -- ------------------------------------------------------------
   -- Paso 9 del legado: enriquecimiento de ubicacion (TMP_UBICA_ETAPA_3).
@@ -186,6 +293,8 @@ BEGIN
   DISTSTYLE KEY DISTKEY(cod_dw_persona_ubic)
   AS
   SELECT e1.cod_dw_persona_ubic,
+         e1.cod_dw_persona_ubic_dir,
+         e1.canal_contacto,
          e1.orden_prioridad,
          e1.cod_dw_ubic,
          e1.cod_dw_direccion_fisica,
@@ -194,12 +303,32 @@ BEGIN
          e1.cod_pin_persona,
          e1.cod_tipo_ident_fte,
          e1.ind_unificacion,
-         TRIM(COALESCE(ue.texto_ubicacion, ' '))        AS texto_ubicacion,
+         -- SLCOPRBA-1450 (tanda B): el texto de una fila de CANAL es el valor
+         -- del contacto, no el de la direccion a la que se vincula. Asi la
+         -- etapa 9 publica el dato correcto SIN TOCAR UNA LINEA de su INSERT:
+         -- su CASE ya emite texto_ubicacion para todo lo que no es
+         -- 'Geografica' (Novedad.sql:8349), porque en el legado el
+         -- Texto_Ubicacion de una fila de telefono ES el telefono.
+         CAST(CASE WHEN e1.canal_contacto IS NULL
+                   THEN TRIM(COALESCE(ue.texto_ubicacion, ' '))
+                   ELSE e1.valor_contacto
+              END AS VARCHAR(500))                     AS texto_ubicacion,
          ue.cod_dw_ciudad,
          CAST(ue.cod_dw_ciudad AS VARCHAR(20))          AS codigo_dane,
-         CAST(CASE WHEN ue.cod_dw_tipo_ubicacion = 9  THEN 'Celular'
-                   WHEN ue.cod_dw_tipo_ubicacion = 10 THEN 'Mail'
-                   WHEN ue.cod_dw_tipo_ubicacion IN (4, 5) THEN 'Telefono'
+         -- SLCOPRBA-1450 (tanda B): EL CANAL SALE DE LA FILA, NO DEL TIPO DE
+         -- DIRECCION. Esta expresion leia cod_dw_tipo_ubicacion, que es
+         -- cod_dw_tipo_ubicacion_dir renombrado
+         -- (02_vistas_insumo_edf_views.sql:472) y cuyo catalogo es
+         -- 1=RES 2=LAB 3=CRR 4=JUD 5=CCL (01_ddl_unificacion_direccion.sql):
+         -- el 4 y el 5 son DIRECCIONES y salian como 'Telefono', y las ramas
+         -- 9 y 10 eran inalcanzables porque ese catalogo no tiene esos
+         -- codigos. Ahora toda fila de la RPU es 'Geografica' -- en nuestro
+         -- modelo toda fila de RPU es una direccion -- y el canal lo trae la
+         -- rama del UNION ALL. El tipo de direccion sigue vivo y aparte, en
+         -- descripcion_tipo_ubicacion_dir, que es su catalogo de verdad.
+         CAST(CASE WHEN e1.canal_contacto = 'CEL' THEN 'Celular'
+                   WHEN e1.canal_contacto = 'EMA' THEN 'Mail'
+                   WHEN e1.canal_contacto = 'TEL' THEN 'Telefono'
                    ELSE 'Geografica'
               END AS VARCHAR(20))                      AS descripcion_tipo_ubicacion,
          tud.descripcion_tipo_ubicacion_dir,
@@ -228,6 +357,8 @@ BEGIN
   DISTSTYLE KEY DISTKEY(cod_dw_persona_ubic)
   AS
   SELECT e3.cod_dw_persona_ubic,
+         e3.cod_dw_persona_ubic_dir,
+         e3.canal_contacto,
          e3.orden_prioridad,
          e3.cod_dw_ubic,
          e3.cod_dw_direccion_fisica,
@@ -243,13 +374,21 @@ BEGIN
          e3.descripcion_tipo_ubicacion_dir,
          e3.ciudad,
          e3.departamento,
-         TRIM(df.complemento)                                           AS complemento,
-         TRIM(e3.texto_ubicacion || ' ' || COALESCE(df.complemento,' ')) AS dato
+         -- SLCOPRBA-1450 (tanda B): el complemento es de la direccion. Pegarlo
+         -- a un telefono daria '3101234567 APTO 201'. El predicado del LEFT
+         -- JOIN lo deja fuera, y aqui se emite NULL para que no se arrastre.
+         CASE WHEN e3.canal_contacto IS NULL
+              THEN TRIM(df.complemento) END                             AS complemento,
+         CAST(CASE WHEN e3.canal_contacto IS NULL
+                   THEN TRIM(e3.texto_ubicacion || ' ' || COALESCE(df.complemento,' '))
+                   ELSE e3.texto_ubicacion
+              END AS VARCHAR(500))                                      AS dato
   FROM   bdm_tempo.stg_mock_nov_ubica_e3 e3
   LEFT JOIN bdm_tempo.v_mock_direccion_fisica df
          ON df.cod_dw_direccion_fisica = e3.cod_dw_direccion_fisica
         AND df.cod_dw_ubic             = e3.cod_dw_ubic
-        AND e3.cod_dw_direccion_fisica > -1;
+        AND e3.cod_dw_direccion_fisica > -1
+        AND e3.canal_contacto IS NULL;
 
   -- ------------------------------------------------------------
   -- Paso 15 del legado: atributos geograficos (TMP_UBICA_ETAPA_6).
@@ -416,10 +555,21 @@ BEGIN
     e6.ind_unificacion,
     e6.cod_dw_tipo_ubicacion_dir,
     e6.cod_pin_persona,
+    -- SLCOPRBA-1450 (tanda B): LA VENTANA SE HEREDA DE LA DIRECCION Y LA
+    -- ETIQUETA I/A SALE DE LA LLAVE PROPIA. stg_nov_flag_op_ubica se
+    -- construye antes del UNION ALL y solo tiene filas de la RPU, de modo que
+    -- con el id propio un canal no encontraba nada y salia con flag_op NULL en
+    -- DELTA -- sin error y sin perder la fila, que es la clase de defecto que
+    -- esta bitacora ya pago tres veces. La pertenencia a la ventana es de la
+    -- direccion (si ella entro, su telefono tambien) y el 'I' o 'A' es del
+    -- propio contacto: nuevo si su id no esta todavia en mat_info_ubicacion.
+    -- PARA UNA DIRECCION LAS DOS LLAVES SON LA MISMA y el resultado es
+    -- identico al de antes de este commit.
     CAST(CASE
       WHEN p_modo = 'FULL'            THEN 'I'
       WHEN b.bloqueado = 1            THEN 'E'
-      WHEN f.flag_op_delta IS NOT NULL THEN f.flag_op_delta
+      WHEN f.flag_op_delta IS NOT NULL
+           THEN CASE WHEN mi.id IS NULL THEN 'I' ELSE 'A' END
     END AS VARCHAR(1))                                  AS flag_op
   FROM bdm_tempo.stg_mock_nov_ubica_e6 e6
   -- El catalogo del tipo de identificacion. LEFT JOIN: un tipo fuera del
@@ -427,7 +577,10 @@ BEGIN
   LEFT JOIN bdm_datos.catalogo_hom_tipo_ident hti
          ON hti.valor_fuente = CAST(e6.cod_tipo_ident_fte AS VARCHAR(20))
   LEFT JOIN bdm_tempo.stg_mock_nov_flag_op_ubica f
-         ON f.cod_dw_persona_ubic = e6.cod_dw_persona_ubic
+         ON f.cod_dw_persona_ubic = e6.cod_dw_persona_ubic_dir
+  -- La etiqueta I/A por la llave propia: ver la nota del flag_op.
+  LEFT JOIN bdm_datos.mat_info_ubicacion_mock mi
+         ON mi.id = e6.cod_dw_persona_ubic
   -- Fase 1: misma correccion que el anti-join de la etapa 1, y aqui el efecto
   -- es visible en el dato: este MAX(bloqueado) alimenta FLAG_OP = 'E'
   -- (la unica via de BAJA del legado) y contra la vista ya solo podia dar 0.
@@ -486,8 +639,21 @@ BEGIN
          COUNT(DISTINCT r.id_buro_suscriptor)  AS numero_entidades,
          COUNT(*)                              AS numero_reportes
   FROM   bdm_tempo.stg_nov_ubica_etapa_9_mock e9
+  -- SLCOPRBA-1450 (tanda B): LOS REPORTES SE UNEN POR LA LLAVE DE LA
+  -- DIRECCION, NO POR e9.id. Desde que los canales entran como filas, el id
+  -- de un telefono es cod_dw_contacto_propio y
+  -- v_xpm_reporte_relacion_persona_ubica esta al grano de la direccion: con
+  -- el id propio el INNER JOIN se llevaria TODAS las filas de canal y la
+  -- etapa 2 saldria solo con direcciones -- en silencio, porque la etapa 9
+  -- ya emite sus cinco columnas como literales por esta ruta
+  -- (Novedad.sql:8358-8363). El mapa sale de stg_nov_ubica_e6, que esta vivo
+  -- hasta la limpieza del final y tiene una fila por e9.id.
+  -- Para una DIRECCION las dos llaves son la misma, de modo que esto no
+  -- cambia nada de lo que ya estaba certificado.
+  INNER JOIN bdm_tempo.stg_mock_nov_ubica_e6 m
+         ON m.cod_dw_persona_ubic = e9.id
   INNER JOIN bdm_tempo.v_mock_reporte_relacion_persona_ubica r
-         ON r.cod_dw_persona_ubic = e9.id
+         ON r.cod_dw_persona_ubic = m.cod_dw_persona_ubic_dir
   GROUP BY 1, 2, 3, 4, 5, 6;
 
   TRUNCATE TABLE bdm_tempo.stg_nov_ubica_etapa_2_mock;
@@ -513,8 +679,12 @@ BEGIN
          MAX(a.numero_entidades)          AS numero_entidades,
          MAX(a.numero_reportes)           AS numero_reportes
   FROM   bdm_tempo.stg_nov_ubica_etapa_9_mock e9
+  -- SLCOPRBA-1450 (tanda B): la llave de la direccion, igual que en la
+  -- agregacion de arriba. Ver la nota de ahi.
+  INNER JOIN bdm_tempo.stg_mock_nov_ubica_e6 m
+         ON m.cod_dw_persona_ubic = e9.id
   INNER JOIN bdm_tempo.v_mock_reporte_relacion_persona_ubica r
-         ON r.cod_dw_persona_ubic = e9.id
+         ON r.cod_dw_persona_ubic = m.cod_dw_persona_ubic_dir
   LEFT JOIN bdm_tempo.stg_mock_nov_ubica_agr a
          ON  a.id_buro_persona = e9.info_basica
          AND a.cod_pin_persona = e9.cod_pin_persona
@@ -529,6 +699,7 @@ BEGIN
   -- son la salida y las leen los otros procedimientos del dominio.
   -- ------------------------------------------------------------
   DROP TABLE IF EXISTS bdm_tempo.stg_mock_nov_flag_op_ubica;
+  DROP TABLE IF EXISTS bdm_tempo.stg_mock_nov_ubica_e1_dir;
   DROP TABLE IF EXISTS bdm_tempo.stg_mock_nov_ubica_e1;
   DROP TABLE IF EXISTS bdm_tempo.stg_mock_nov_ubica_e3;
   DROP TABLE IF EXISTS bdm_tempo.stg_mock_nov_ubica_e4;
