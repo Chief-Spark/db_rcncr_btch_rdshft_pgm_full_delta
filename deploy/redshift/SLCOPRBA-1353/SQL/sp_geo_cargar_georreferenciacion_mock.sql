@@ -333,11 +333,18 @@ BEGIN
     -- (^...$) y el punto decimal se representa con la clase [.] para NO depender
     -- del escape de backslash dentro del literal dollar-quoted de Redshift.
     (REGEXP_COUNT(n.cod_dw_ubic_raw, '^[+-]?[0-9]+$') = 1)         AS cod_es_entero,
-    -- rango BIGINT (se evalua solo si es entero, con CASE para no castear basura)
+    -- rango BIGINT. EL CAST VA EN EL THEN DE SU PROPIO CASE Y NO EN EL AND:
+    -- Redshift no garantiza el orden de evaluacion de los operandos de un
+    -- AND, de modo que con la forma anterior el cast se evaluaba sobre lo
+    -- que el regex deberia haber descartado y abortaba el SP entero. Es la
+    -- clase D-DEMO-01, y la forma que SI aguanta es la de
+    -- sp_unificacion_r2_construir_diccionario_complementos.sql:87.
     (CASE WHEN REGEXP_COUNT(n.cod_dw_ubic_raw, '^[+-]?[0-9]+$') = 1
             AND LENGTH(REGEXP_REPLACE(n.cod_dw_ubic_raw, '[+-]', '')) <= 19
-            AND n.cod_dw_ubic_raw::DECIMAL(38,0) BETWEEN -9223372036854775808 AND 9223372036854775807
-          THEN TRUE ELSE FALSE END)                                AS cod_en_rango,
+          THEN CASE WHEN n.cod_dw_ubic_raw::DECIMAL(38,0)
+                           BETWEEN -9223372036854775808 AND 9223372036854775807
+                    THEN TRUE ELSE FALSE END
+          ELSE FALSE END)                                          AS cod_en_rango,
     (n.lote_raw = v_lote_str)                                      AS lote_coincide,
     (n.status_raw IN ('M','U'))                                    AS status_valido,
     (n.status_raw = 'M')                                           AS es_match,
@@ -345,12 +352,20 @@ BEGIN
     -- El punto se representa como clase de caracter [.] (literal, sin escape).
     (REGEXP_COUNT(n.latitud_raw,  '^[+-]?[0-9]+([.][0-9]+)?$') = 1) AS lat_formato_ok,
     (REGEXP_COUNT(n.longitud_raw, '^[+-]?[0-9]+([.][0-9]+)?$') = 1) AS lon_formato_ok,
+    -- Mismo patron: el cast en el THEN. Una fila 'U' llega SIN coordenada --
+    -- es justo la que ArcGIS no pudo geocodificar -- y con el cast en el AND
+    -- eso tumbaba la carga del Lote entero, no solo esa fila. Medido en DEV
+    -- el 2026-12-12 con las tres formas de escribir un nulo: '' da
+    -- "Invalid digit" y \N llega como texto literal porque el COPY no lo
+    -- convierte. Ahora la fila se rechaza sola y el Lote sigue.
     (CASE WHEN REGEXP_COUNT(n.latitud_raw, '^[+-]?[0-9]+([.][0-9]+)?$') = 1
-            AND n.latitud_raw::DECIMAL(38,8) BETWEEN -90 AND 90
-          THEN TRUE ELSE FALSE END)                                AS lat_en_rango,
+          THEN CASE WHEN n.latitud_raw::DECIMAL(38,8) BETWEEN -90 AND 90
+                    THEN TRUE ELSE FALSE END
+          ELSE FALSE END)                                          AS lat_en_rango,
     (CASE WHEN REGEXP_COUNT(n.longitud_raw, '^[+-]?[0-9]+([.][0-9]+)?$') = 1
-            AND n.longitud_raw::DECIMAL(38,8) BETWEEN -180 AND 180
-          THEN TRUE ELSE FALSE END)                                AS lon_en_rango
+          THEN CASE WHEN n.longitud_raw::DECIMAL(38,8) BETWEEN -180 AND 180
+                    THEN TRUE ELSE FALSE END
+          ELSE FALSE END)                                          AS lon_en_rango
   FROM bdm_tempo.stg_mock_geo_norm n;
 
   -- 7.3) Marca de validez final por fila (conciliacion de tipos + Status).
