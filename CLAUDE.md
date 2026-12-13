@@ -3343,7 +3343,29 @@ en el mismo commit que el espejo.
   y `tipo`, `zona` e `indicativo` siguen en NULL por catalogos que no llegaron;
 - **la prioridad de las direcciones sigue con el `MIN` entre canales**, a
   proposito. Es medible y es trabajo futuro;
-- **en DEV no esta medido.** El verificador lleva ya los bloques `5c` (la forma
-  del dato por clase, contada y no por muestra), `5d` (que el `id` siga siendo
-  unico) y `5e` (`mat_ubicacion_agregada` por clase):
-  `dt/docs/incidentes/fase4_verificacion_dev.sql`.
+- **~~en DEV no esta medido~~ MEDIDO EN DEV EL 2026-12-13, Y SALE LIMPIO.**
+  Bloque `5c` de `dt/docs/incidentes/fase4_verificacion_dev.sql`, con dato real:
+
+  | Clase | Filas | Fuera de forma | Que es |
+  |---|---|---|---|
+  | **CEL** | 64.986 | **0** | |
+  | EMAIL | 83.405 | 4 | 40 guiones: basura del origen |
+  | DIR | 85.602 | 65 | **`dato` VACIO**, largo 0 |
+  | TEL | 20.522 | 558 | largos 5, 6, 8, 9, 11 y 12, **TODOS solo digitos** |
+
+  **LO QUE CIERRA LA PREGUNTA NO ES EL CONTEO, ES LA FORMA: ni uno de los 558
+  TEL trae una LETRA**, de modo que no hay una sola direccion colada en el
+  canal equivocado -- que era el defecto. Los ejemplos (`111114`,
+  `114444444`) son relleno del origen, y los 65 DIR vacios son
+  **preexistentes**: el `CASE` que arma `dato`
+  (`sp_novedades_ubicacion_edf.sql:393-394`) es copia literal de
+  `Novedad.sql:8349` y la tanda B no lo toco -- B1 cambio la CLASE, nunca el
+  DATO. Los 627 juntos son el **0,25%** y son calidad de EDF, no trabajo
+  abierto.
+  **Y UN DETECTOR MIO QUE DIO UN FALSO POSITIVO:** para comprobar que el SP
+  desplegado era el nuevo busque `THEN 'Telefono'` en `pg_proc.prosrc` como
+  senal del defecto viejo, y dio **1**. Ese uno es el **correcto**
+  (`:372`, `WHEN e1.canal_contacto = 'TEL' THEN 'Telefono'`); el viejo era
+  `IN (4, 5) THEN 'Telefono'`. **Un detector que busca un fragmento en vez del
+  predicado entero acusa al codigo bueno**, que es la hermana de la quinta
+  medida equivocada. La senal valida es `cod_dw_contacto_propio`, que dio 5.
