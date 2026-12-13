@@ -1202,6 +1202,86 @@ entero, los cuatro errores que costo y el `UPDATE` que devuelve un lote a
 `exportado` para reintentarlo estan en `dt/docs/geo/README.md`, y el
 verificador en `dt/docs/geo/verificar_carga_geo_dev.sql`.
 
+## El primer DELTA con dato real: el suelo medido, y el DELTA no es mas barato (2026-12-13)
+
+**CORRIO, Y LA DECISION DEL 2026-10-30 DE NO MEDIRLO LA REABRIO EL USUARIO.**
+Lote `20261213` disparado desde el Framework Batch con
+`reconocerdeltaval1-20261213-2612.val`, detras del FULL del lote `20261216`.
+
+**LO QUE MIDIO ES EL SUELO, Y ESO ERA LO ESPERADO:** la frontera que dejo el
+FULL (`2026-10-31`) coincide con la fecha MAXIMA del dato
+(`v_xpm_relacion_persona_ubicacion`, en **`bdm_tempo`** y no en `bdm_datos`),
+de modo que el origen no se habia movido.
+
+| `unif_alcance_censo`, lote 20261213 | |
+|---|---|
+| `ventana_por_fecha` | **50** |
+| `ventana_en_la_frontera` | **50** -- iguales: novedad real CERO |
+| `ventana_por_fecha_nula` | **29.944** = el **99,8%** de la ventana |
+| `ventana_personas` | 28.421 |
+| `universo_relaciones` | **51.259**, el **30,5%** de las 167.844 del FULL |
+
+**`ventana_por_fecha = ventana_en_la_frontera` NO ES UN DEFECTO**, y es justo
+para lo que esa columna se construyo: el predicado es `>=` **inclusivo**, asi
+que lo fechado EXACTAMENTE en el watermark reentra en todos los DELTA para
+siempre. Cincuenta relaciones que volveran a entrar en cada corrida mientras
+nadie mueva el origen.
+
+**Y LA AMPLIFICACION POR PERSONA FUE 1,8, NO 17,5.** En el DELTA de DEV del
+lote `20261117` eran 1.198 relaciones -> 858 personas -> 14.984 relaciones
+(17,5 por persona); aqui 29.994 -> 28.421 -> 51.259. **El factor no es una
+constante del diseno: depende de a quien le caiga la rama nula.** Alli cayo
+sobre gente con muchas ubicaciones; aqui, sobre 28.421 personas con 1,8 de
+media. Una cifra tomada de la otra corrida habria estado 10x mal.
+
+### EL DELTA TARDO LO MISMO QUE EL FULL HACIENDO EL 30% DEL UNIVERSO
+
+**Y la `regla2` SUBIO.** Medido en `unif_control_etapa`, las dos corridas:
+
+| Etapa | FULL (167.844) | DELTA (51.259) |
+|---|---|---|
+| regla1 | 12 s | **17 s** |
+| **regla2** | **70 s** | **83 s** |
+| geo | 25 s | 10 s |
+| regla3 | 10 s | 8 s |
+| **total** | **117 s** | **118 s** |
+
+**Es la HERMANA exacta de la nota del Ordenamiento en mock**, donde el DELTA
+tarda 7x y 13x el FULL haciendo el 98% del trabajo. Lo que esta seccion anade
+es que **el patron tambien aparece en Unificacion y con dato real**, no solo en
+el mock del Ordenamiento.
+
+**LA CAUSA ES HIPOTESIS, NO DATO**, y el sospechoso es el mismo de alli: el
+FULL **trunca** `unificacion_direccion` en su paso 6
+(`16_sp_unificacion_ciclo.sql:243`) y el DELTA **no**, de modo que el DELTA
+deriva `ind_unificacion` con un `LEFT JOIN` contra una tabla que ya trae filas
+y las seis `regla2_esc*` barren sobre ese estado. 6.131 filas no explican 13 s
+por si solas: hace falta `stl_query` acotado a la ventana de la etapa.
+
+**Y ESO TUMBA UNA FRASE QUE ESTA BITACORA DABA POR ESTRUCTURAL:** decia que
+"la razon por la que el DELTA es mas barato, al margen del volumen, es que el
+FULL trunca `unificacion_direccion` y el DELTA no". **Medido, es al reves**: eso
+es justamente lo que lo encarece. Octava medida equivocada de esta bitacora, y
+la primera que invirtio el signo de una causa.
+
+**LAS SEIS `regla2_esc*` DAN 81-82 s CADA UNA Y NO SE PUEDEN REPARTIR**, como
+ya estaba escrito: se abren todas antes y se cierran todas despues, de modo que
+son el mismo intervalo seis veces. El reparto fino solo sale de
+`unif_escenario_censo` y de `stl_query`.
+
+### Que NO prueba, y que queda
+
+- **no prueba nada del DELTA con cambios reales**: para eso el datashare tiene
+  que moverse, y eso no lo controlamos. Son dos cifras con etiqueta distinta y
+  nunca una;
+- **no hubo corridas manuales envenenando el watermark**: `unif_control` trae
+  exactamente dos filas, el FULL y este DELTA, y el `MAX(watermark_nuevo)` sin
+  acotar por lote resolvio bien;
+- **el tiempo es el trabajo abierto, no la correccion**: antes de tocar nada
+  hay que medir con `stl_query` en que se van los 83 s de la `regla2` del
+  DELTA. Repetir el error del 1 de diciembre -- suponer la causa -- costaria
+  otra vuelta.
+
 ## El universo real entra al 26%, y las tres cuartas partes que se caen son NITs
 
 **MEDIDO EN DEV, SUMA EXACTA, Y NADIE LO HABIA MIRADO.** El embudo de entrada de
@@ -2500,30 +2580,27 @@ defecto. De modo que entre una corrida FULL y una DELTA **lo unico que cambia es
 el nombre del archivo**: `reconocerfullval...` contra `reconocerdeltaval...`.
 Ni el YAML ni el SP se tocan.
 
-**PERO LA VIA REAL SOLO HA CORRIDO EN FULL, Y ESO NO ESTABA ESCRITO.**
-`run_reconocer_e2e_real_full.sql:60,63,69` pasa `'FULL'` en los tres `CALL`, de
-modo que **el DELTA con dato real nunca ha corrido**: del modo incremental lo
-unico ejercitado es el mock. Dos cosas antes de medirlo:
+**~~PERO LA VIA REAL SOLO HA CORRIDO EN FULL~~ EL DELTA CON DATO REAL YA
+CORRIO (2026-12-13), Y DESMINTIO QUE SEA MAS BARATO.** Esta nota decia que
+"el DELTA con dato real nunca ha corrido" y que la razon estructural de que
+fuera mas barato era que el FULL trunca `unificacion_direccion` y el DELTA no.
+**Lo primero ya es falso y lo segundo esta medido al reves.** Detalle en la
+seccion "El primer DELTA con dato real" de este mismo archivo.
+
+Lo que sigue en pie es COMO se dispara, que es lo unico que no cambio:
 
 - **El watermark NO esta acotado por lote.** Se lee como
   `MAX(watermark_nuevo) WHERE estado = 'completado'`
   (`16_sp_unificacion_ciclo.sql:160-169`), de modo que un DELTA disparado desde
-  el Framework con SU lote si ve la frontera que dejo el FULL de `deploy.par`.
-  La medicion seria barata y el disparador ya existe:
-  `dt/docs/framework_batch/reconocerdeltaval1-20261028-2610.val`.
-  **PERO NO SE VA A MEDIR, Y ES DECISION, NO OLVIDO (usuario, 2026-10-30):**
-  *"para datos reales solo tenemos datos de FULL y eso esta bien"*. Con dato
-  real el alcance es la carga completa; el modo incremental queda certificado
-  con el mock, que es donde se pueden provocar los cambios que lo prueban. Lo
-  de esta vineta se queda escrito porque sigue siendo cierto el dia que se
-  retome, no porque este abierto.
+  el Framework con SU lote si ve la frontera que dejo el FULL. **Medido el
+  2026-12-13**: el DELTA del lote `20261213` leyo el `2026-10-31` que dejo el
+  FULL del `20261216`, sin acotar por lote y sin dano.
 - **Un DELTA detras del FULL sobre dato que no se movio mide EL SUELO**, no la
-  eficiencia: sin cambios en origen solo entra la rama `fecha IS NULL`. Es
-  `NOV-UB-12` otra vez -- un DELTA en cero no prueba que no haya cambios --, asi
-  que son dos cifras con etiqueta distinta y nunca una. La cifra CON cambios
-  necesita que el datashare se mueva, y eso no lo controlamos nosotros. Razon
-  estructural por la que el DELTA es mas barato, al margen del volumen: el FULL
-  trunca `unificacion_direccion` en su paso 6 (`:204-214`) y el DELTA no.
+  eficiencia: sin cambios en origen solo entra la rama `fecha IS NULL` mas lo
+  fechado EXACTAMENTE en la frontera. Es `NOV-UB-12` otra vez -- un DELTA en
+  cero no prueba que no haya cambios --, asi que son dos cifras con etiqueta
+  distinta y nunca una. La cifra CON cambios necesita que el datashare se
+  mueva, y eso no lo controlamos nosotros.
 
 **Dos trampas de nombre ya pagadas en DEV:** `[\D]+` no admite digitos antes de
 `val` (`reconocer1val` no casa), y la fecha es **YYMM y no MMYY** -- `0826` da
