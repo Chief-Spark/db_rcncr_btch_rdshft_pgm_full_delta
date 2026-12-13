@@ -360,6 +360,7 @@ BEGIN
          -- CASE por canal se aplica donde se emiten, con latitud y longitud.
          ue.barrio,
          ue.codigo_postal,
+         ue.localidad,
          ue.estrato
   FROM   bdm_tempo.stg_mock_nov_ubica_e1 e1
   INNER JOIN bdm_tempo.v_mock_ubicacion_estandarizada ue
@@ -403,6 +404,7 @@ BEGIN
          e3.departamento,
          e3.barrio,
          e3.codigo_postal,
+         e3.localidad,
          e3.estrato,
          -- SLCOPRBA-1450 (tanda B): el complemento es de la direccion. Pegarlo
          -- a un telefono daria '3101234567 APTO 201'. El predicado del LEFT
@@ -479,7 +481,13 @@ BEGIN
          -- coincidencias de localidad / locality / comuna en las 1.071
          -- columnas del catalogo de DEV. No es que falte buscarla.
          CASE WHEN e4.canal_contacto IS NULL THEN e4.barrio        END AS barrio,
-         CAST(NULL AS VARCHAR(100))      AS localidad,      -- BLOQUEADA: no existe en edf_views
+         -- 2026-12-13: localidad DEJA DE ESTAR BLOQUEADA. El comentario que
+         -- esta linea tenia hace una hora -- "no existe en edf_views" -- era
+         -- FALSO y salia de una busqueda por palabra: la columna se llama
+         -- contactburroughs, el ingles de borough, y aparecio al listar las
+         -- 27 columnas de la tabla. 36.169 filas reales en DEV (3,4%), con
+         -- las localidades de Bogota dentro.
+         CASE WHEN e4.canal_contacto IS NULL THEN e4.localidad     END AS localidad,
          CASE WHEN e4.canal_contacto IS NULL THEN e4.codigo_postal END AS codigo_postal,
          CASE WHEN e4.canal_contacto IS NULL THEN e4.estrato       END AS estrato
   FROM   bdm_tempo.stg_mock_nov_ubica_e4 e4

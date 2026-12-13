@@ -1059,7 +1059,7 @@ dependen de un tercero:
 | `codigo_postal` | **CABLEADA con guarda**, hoy da ~0 | `contactinformations.val.contactzipcode` |
 | `estrato` | **CABLEADA**, y su fuente buena es GEO | `xpm_location."location.val.stratum"` |
 | `zona` | se CALCULA del DANE, no es catalogo | seria divergencia nuestra |
-| `localidad` | **no existe**: cero de `localidad\|locality\|comuna` en las 1.071 columnas | -- |
+| `localidad` | **CABLEADA**: se llama `contactburroughs` | `contactinformations.val.contactburroughs` |
 | `tipo` | **si** es catalogo y se le pide a John | llave de texto, ya la tenemos |
 | `tipo_cuenta` | **si** falta, y le falta la LLAVE | `cod_dw_direccion_electronica` |
 
@@ -1071,6 +1071,34 @@ coste de plan. Lo unico que hubo que hacer fue mirar
 octubre. **Los 14 `accounttype` que salen en esa busqueda son cuentas
 FINANCIERAS y no sirven para `tipo_cuenta`**, que el legado toma de
 `V_TIPO_CORREO` por `cod_dw_direccion_electronica`: no confundirlos.
+
+**Y `localidad` CAYO UNA HORA DESPUES, QUE ES LA QUINTA COLUMNA Y LA LECCION
+MAS BARATA DE TODAS: SE LLAMA `contactburroughs`.** Esta misma tabla decia
+"no existe en edf_views, cero coincidencias de localidad / locality / comuna",
+y era FALSO: el nombre es el ingles **borough**. Aparecio sola al LISTAR las 27
+columnas de `xpm_location_val_contactinformations`, que es lo que una busqueda
+por palabra nunca iba a hacer. El dato no admite lectura alternativa -- Suba,
+Kennedy, Engativa, Usaquen, Chapinero, Bosa, Puente Aranda, Fontibon, Ciudad
+Bolivar, Santa Fe, Los Martires, Rafael Uribe: **son las localidades de Bogota,
+literalmente** --, 53.156 con valor menos 16.987 `Sin Dato` = **36.169 reales
+(3,4%)** en 27 distintos.
+
+**OJO AL GRANO: entre esos 27 se cuelan CIUDADES** (`Cali`, 5.761 filas), de
+modo que la columna mezcla granos en el origen. Se porta tal cual -- el
+contrato pide el texto reportado, y filtrar por una lista de localidades seria
+inventar un catalogo que el legado no tiene.
+
+**Y LA OTRA HIPOTESIS DEL MISMO LISTADO MURIO MEDIDA, que es como se cierran:**
+`contacttype` parecia un sustituto de `tipo_cuenta` porque los correos viven en
+esa misma tabla y cada uno trae el suyo. Medido sobre las filas con `@`: vale
+**`10` en el 99,95%** (195.643 de 195.744), que es un codigo de CANAL y no un
+tipo de correo. No sirve.
+
+**LA REGLA QUE QUEDA, Y ES LA HERMANA DE LA DE CONFLUENCE: una busqueda por
+PALABRA no mide el universo de un catalogo de columnas.** Lo que lo mide es
+listar las columnas de la tabla. Alli lo que encontro la pagina fue buscar por
+el termino de NEGOCIO en vez de por el nombre de la vista; aqui, listar en vez
+de buscar. Van dos veces en el mismo dia con la misma forma.
 
 ### LA REGLA QUE QUEDA: LA COBERTURA DE DEV NO DECIDE SI UNA COLUMNA SE CABLEA. DECIDE LA GUARDA DE FORMA
 
