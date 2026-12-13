@@ -1009,7 +1009,18 @@ ese archivo da **cero**. El calculo por DANE es de OTRO componente -- el host
 del HDC --, igual de legitimo para el negocio y distinto del AS-IS que portamos:
 misma clase que la herencia de geografia de la tanda B.
 
-**Y FALTA UNA MEDICION QUE PUEDE TUMBARLO, de modo que hoy es hipotesis:**
+**Y `V_Tipo_Via` SE CAE POR OTRO MOTIVO, MAS FUERTE: SU COLUMNA NO LLEGA A
+NINGUNA MAT.** Se une en `Novedad.sql:8280` y SI proyecta
+`h4.Descripcion_Tipo_Via` (`:8265`) -- esa parte la lei mal una vez --, pero
+solo dentro de `Vstg_Reconocer_Info_Ubic_Agrupa_Delta`. El `130.TPT:354`, que
+es el que carga las `MAT_*`, lee de la vista **no**-Delta, y ahi `tipo_via` da
+**cero** ocurrencias; en el `130.TPT` entero, cero; en los tres paquetes
+nuestros, cero. La `_Delta` existe para comparar contra las copias `BK_*`. De
+modo que **ni se pide ni falta**: `mat_ubicacion_agregada` no declara esa
+columna porque el contrato no la lleva.
+
+**Y FALTA UNA MEDICION QUE PUEDE TUMBAR LO DE ZONA, de modo que hoy es
+hipotesis:**
 `cod_dw_ciudad` es INTEGER, asi que Medellin viaja como `5001000` -- se pierde
 el cero de cabeza y los tres ultimos digitos no se alteran, con lo que la regla
 aguanta --, **pero un DANE de CINCO digitos (solo municipio, sin centro
