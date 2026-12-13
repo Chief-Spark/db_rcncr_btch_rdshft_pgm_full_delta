@@ -402,10 +402,15 @@ BEGIN
          e3.descripcion_tipo_ubicacion_dir,
          e3.ciudad,
          e3.departamento,
-         e3.barrio,
-         e3.codigo_postal,
-         e3.localidad,
-         e3.estrato,
+         -- 2026-12-13 (SLCOPRBA-1450): la guarda "solo la direccion" de
+         -- barrio, codigo postal, localidad y estrato se aplica AQUI y no en
+         -- e6. e6 es SELECT e4.* y volver a emitirlas alli daba
+         -- "column name barrio is duplicated" (42701) en la primera corrida
+         -- real desde el Framework. El motivo de la guarda esta en e6.
+         CASE WHEN e3.canal_contacto IS NULL THEN e3.barrio        END AS barrio,
+         CASE WHEN e3.canal_contacto IS NULL THEN e3.codigo_postal END AS codigo_postal,
+         CASE WHEN e3.canal_contacto IS NULL THEN e3.localidad     END AS localidad,
+         CASE WHEN e3.canal_contacto IS NULL THEN e3.estrato       END AS estrato,
          -- SLCOPRBA-1450 (tanda B): el complemento es de la direccion. Pegarlo
          -- a un telefono daria '3101234567 APTO 201'. El predicado del LEFT
          -- JOIN lo deja fuera, y aqui se emite NULL para que no se arrastre.
@@ -460,7 +465,7 @@ BEGIN
          -- y FINAL_1 las propaga: medido en DEV, 11.432 duplicados en los tres
          -- canales y CERO en DIR. Heredar la coordenada era inventar dato.
          CASE WHEN e4.canal_contacto IS NULL THEN g.latitud  END AS latitud,
-         CASE WHEN e4.canal_contacto IS NULL THEN g.longitud END AS longitud,
+         CASE WHEN e4.canal_contacto IS NULL THEN g.longitud END AS longitud
          -- 2026-12-13 (SLCOPRBA-1450): BARRIO, CODIGO POSTAL Y ESTRATO DEJAN
          -- DE SER NULL LITERAL. Las tres estaban marcadas BLOQUEADA y las
          -- tres existen en el datashare, medidas contra el catalogo de DEV
@@ -480,16 +485,13 @@ BEGIN
          -- localidad SIGUE EN NULL y ahora con el motivo medido: cero
          -- coincidencias de localidad / locality / comuna en las 1.071
          -- columnas del catalogo de DEV. No es que falte buscarla.
-         CASE WHEN e4.canal_contacto IS NULL THEN e4.barrio        END AS barrio,
          -- 2026-12-13: localidad DEJA DE ESTAR BLOQUEADA. El comentario que
          -- esta linea tenia hace una hora -- "no existe en edf_views" -- era
          -- FALSO y salia de una busqueda por palabra: la columna se llama
          -- contactburroughs, el ingles de borough, y aparecio al listar las
          -- 27 columnas de la tabla. 36.169 filas reales en DEV (3,4%), con
          -- las localidades de Bogota dentro.
-         CASE WHEN e4.canal_contacto IS NULL THEN e4.localidad     END AS localidad,
-         CASE WHEN e4.canal_contacto IS NULL THEN e4.codigo_postal END AS codigo_postal,
-         CASE WHEN e4.canal_contacto IS NULL THEN e4.estrato       END AS estrato
+         -- Las cuatro viajan en e4.* YA con la guarda puesta (ver e4).
   FROM   bdm_tempo.stg_mock_nov_ubica_e4 e4
   LEFT JOIN (
     SELECT cod_dw_ubic, latitud, longitud
