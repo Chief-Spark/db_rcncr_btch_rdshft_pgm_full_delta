@@ -3427,3 +3427,26 @@ bitacora y la leccion de metodo que queda:
 pide `MIN(x) <> MAX(x)` por grano, que ademas esquiva la trampa del
 `COUNT(DISTINCT)` de Redshift.
 
+**LA CAUSA ESTA NOMBRADA Y MEDIDA (el mismo dia): SON `a9` Y `a11`.** En los
+**10.521** granos duplicados varia exactamente `ubicacion_orden` y
+`ubicacion_latitud`, y nada mas -- `a8`, `a10`, `r3`, `r6`, `r9` y el driver
+en CERO. Las dos agrupan por columnas que **no estan en la llave de siete del
+cargador**: `a9` por `estrato` y `zona` (`:305-307`) y `a11` por `localidad`,
+`codigo_postal`, `longitud` y `latitud` (`:342-344`). Es el mecanismo que el
+punto 2 de la cabecera ya avisaba para `a8`, en otras dos tablas.
+
+**Y POR ESO SOLO LOS CANALES:** un telefono o un correo cuelga de VARIAS
+direcciones de la misma persona, y B3 le hereda la geografia de cada una --
+misma ciudad y mismo DANE, pero **coordenada y zona distintas**. En DIR el
+`dato` ES la direccion, de modo que una direccion = una coordenada y el grano
+no colapsa nada. **En el legado el caso no existe** (una ubicacion, una
+coordenada): no hay conducta que reproducir, es divergencia de la tanda B.
+
+**LA SALIDA RECOMENDADA ES UNA LINEA**, y no se toca todavia: en la rama de
+canales del `UNION ALL` de B3, dejar `latitud`, `longitud` y `zona` en NULL --
+un telefono no tiene coordenada propia y heredarla de una de sus direcciones
+es inventar dato. **Antes va el `TRUNCATE` de `mat_ubicacion_agregada` y una
+corrida limpia**, porque los 10.521 duplicados NO cubren los +46.000 de EMAIL
+y los dos defectos hay que separarlos antes de arreglar uno.
+
+
