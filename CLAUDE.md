@@ -1028,6 +1028,109 @@ poblado) no tiene que leer**. Antes de cablear hay que contar en DEV cuantos
 `codigo_dane` traen 7-8 digitos y cuantos 5. Sin ese numero, cablearlo es
 suponer.
 
+**Y DE LAS SIETE COLUMNAS BLOQUEADAS DE UBICACION, CUATRO SE DESBLOQUEAN SIN
+PEDIRLE NADA A NADIE (2026-12-13).** La peticion a EDF y a catalogos se habia
+redactado sobre la premisa de que faltaba dato. Medido, de las siete solo DOS
+dependen de un tercero:
+
+| Columna | Estado tras medir | De donde sale |
+|---|---|---|
+| `indicativo` | **CABLEADA** (pgm `ea31b1e`) | del propio numero: 10 digitos `60X` |
+| `barrio` | **CABLEADA** (strct `9acd63d`) | `contactinformations.val.contactneighborhood` |
+| `codigo_postal` | **CABLEADA con guarda**, hoy da ~0 | `contactinformations.val.contactzipcode` |
+| `estrato` | **CABLEADA**, y su fuente buena es GEO | `xpm_location."location.val.stratum"` |
+| `zona` | se CALCULA del DANE, no es catalogo | seria divergencia nuestra |
+| `localidad` | **no existe**: cero de `localidad\|locality\|comuna` en las 1.071 columnas | -- |
+| `tipo` | **si** es catalogo y se le pide a John | llave de texto, ya la tenemos |
+| `tipo_cuenta` | **si** falta, y le falta la LLAVE | `cod_dw_direccion_electronica` |
+
+**LAS TRES DE EDF ESTABAN A UN `SELECT` DE DISTANCIA Y NADIE LAS HABIA
+BUSCADO.** Las dos primeras cuelgan de `ci` y el estrato de `loc`, que **ya
+estaban en el `FROM`** de `v_xpm_contacto_direccion`: cero joins nuevos, cero
+coste de plan. Lo unico que hubo que hacer fue mirar
+`docs/edf_views/svv_all_columns_2026-10-20.csv`, que lleva en el repo desde
+octubre. **Los 14 `accounttype` que salen en esa busqueda son cuentas
+FINANCIERAS y no sirven para `tipo_cuenta`**, que el legado toma de
+`V_TIPO_CORREO` por `cod_dw_direccion_electronica`: no confundirlos.
+
+### LA REGLA QUE QUEDA: LA COBERTURA DE DEV NO DECIDE SI UNA COLUMNA SE CABLEA. DECIDE LA GUARDA DE FORMA
+
+**Fue el usuario quien lo puso en su sitio** -- *"es posible que se vea asi por
+ser datos de dev, en produccion seguramente si estan poblados"* --, y tiene
+razon: DEV es una muestra y PDN sera otra. De modo que medir la cobertura y
+decidir con ella es construir sobre arena.
+
+**Lo que NO cambia con el volumen es la FORMA del valor**, y esa si se puede
+guardar hoy:
+
+| Columna | Guarda | DEV |
+|---|---|---|
+| `barrio` | descarta `''`, `Sin Dato`, `NO DETERMINADO` | 79.146 con valor, 18.725 centinelas -> **60.421 reales (5,7%)** |
+| `codigo_postal` | **seis digitos exactos** | 52.290 con valor -> **~0 pasan** |
+| `estrato` | `1..6` sin el cero de cabeza | 1.534 con valor, 823 son `'00'` -> **711 (0,05%)** |
+
+Lo que no pasa la guarda queda en NULL, que es **exactamente lo que habia**:
+cero regresion, y si PDN trae mas dato entra solo sin tocar una linea.
+
+**Y EL CODIGO POSTAL DE EDF NO ES UN CODIGO POSTAL, LO TRAIGA EL AMBIENTE QUE
+LO TRAIGA.** El postal colombiano son **SEIS** digitos (Bogota `110111`) y los
+valores de DEV son `25754`, `25290`, `25175`, `25899`, `25126` -- **cinco
+digitos que empiezan por 25, que es el DANE de Cundinamarca** -- mas 12.329
+`00000` y cosas de 4, 3 y 2 digitos. Eso no se arregla con volumen: es otro
+dominio metido en la columna equivocada. **Poblar la columna del contrato con
+un DANE es peor que dejarla vacia**, que es la misma leccion que mato el plan B
+del indicativo.
+
+**LAS TRES VAN SOLO PARA LA DIRECCION, Y ESO NO ES PRECAUCION SINO EL DEFECTO
+DE ESTA MANANA.** Las tres agrupan en un grano de la agregada que **no** esta
+en la llave de siete del cargador -- `barrio` en
+`sp_novedades_ubi_agregada_edf.sql:324`, `estrato` en `a9` (`:305-307`),
+`codigo_postal` en `a11` (`:342-344`) --, de modo que heredarlas a un canal
+reabre los **11.432 duplicados** que `a9`/`a11` acababan de costar: un telefono
+cuelga de VARIAS direcciones y cada una trae su barrio. Llevan el mismo
+`CASE WHEN canal_contacto IS NULL` que latitud y longitud, en la misma
+sentencia.
+
+**QUEDA ABIERTO Y ANOTADO, NO OLVIDADO:** la fuente del legado para `barrio` y
+`estrato` es el contrato GEO, y `bdm_datos.geo_atributos` **ya declara las dos**
+(`03_ddl_geo.sql:76-77`). Lo correcto aguas abajo es `COALESCE` con GEO
+delante. No se hizo en este commit porque la subconsulta `g` de
+`v_xpm_ubicacion_estandarizada` filtra por coordenada no nula, y ampliar ese
+`WHERE` cambiaria que fila gana su `ROW_NUMBER` -- o sea latitud y longitud,
+que estan certificadas.
+
+### El indicativo: sale del propio numero, y el plan B se midio antes de descartarlo
+
+**NO ERA UN CATALOGO QUE FALTARA: desde 2022 el fijo colombiano son 10 digitos,
+`60X` mas siete, de modo que el codigo de area YA VIAJA DENTRO.** La columna
+llevaba meses en NULL esperando `V_TELEFONO_FIJO`, cuya llave
+(`cod_dw_telefono`) no existe en edf_views y por tanto no iba a llegar nunca.
+Medido en DEV sobre las 20.522 filas TEL:
+
+| Forma | Filas | |
+|---|---|---|
+| 7 digitos, el formato anterior a 2022 | **16.364** | 79,7%, siguen en NULL |
+| **10 digitos `60X`** | **3.399** | **16,6%, se pueblan** |
+| resto de formas | 759 | 3,7% |
+
+Y los **seis** indicativos que salen son reales y correctos, **sin un solo
+prefijo accidental**: 605 Caribe, 601 Bogota, 604 Antioquia, 606 Eje cafetero,
+602 Valle, 607 Santanderes.
+
+**EL PLAN B SE MIDIO Y SE DESCARTO, que es lo que vale mas que el resultado.**
+Un mapa departamento -> indicativo cubria **619 de 16.858 filas, el 3,7%**,
+porque **el `departamento` de una fila TEL es el de la DIRECCION que la tanda B
+le hereda, no el del telefono**: Bogota sale con CINCO indicativos distintos y
+Atlantico con DOS. Le habria puesto `605` a un fijo de Bogota reportado en una
+direccion de Barranquilla, que es un caso **normal**. **Peor que NULL.** El
+legado lo resuelve con `V_TELEFONO_FIJO.COD_AREA`, que es el area DEL TELEFONO
+(`Novedad.sql:7968`), y esa es justo la llave que no tenemos.
+
+**Y NO LLEVA CAST A ENTERO**, de modo que la familia D-DEMO-01 no aplica:
+`LEFT()` sobre texto no puede desbordar y `LEN` tampoco. La guarda de longitud
+elige la rama, no protege un cast.
+
+
 **~~UN RIESGO HEREDADO QUE TOCA LO YA DESPLEGADO~~ CERRADO (2026-10-23).** Esta
 nota decia que nuestras vistas asignaban `cod_dw_persona_ubic = ci.id` y que eso
 colapsaba datos de contacto, porque `id` no es unico por fila en
