@@ -2930,10 +2930,21 @@ en que se descubre.** Un archivo en el scratchpad no es un entregable.
 C:\Users\C22373E\Repos\Experian\Calculo-Reconocer_Full_Delta
 ```
 
+**ESA RUTA ES LA RAIZ QUE CONTIENE LOS CLONES, NO UN CLON**, y el de Bitbucket
+de `pgm` es **`db_rcncr_btch_rdshft_pgm`** -- sin el sufijo `_full_delta`, que
+es el del nombre de GitHub. De modo que el traslado va contra
+`...\Calculo-Reconocer_Full_Delta\db_rcncr_btch_rdshft_pgm`.
+
 Y el `.val` del Framework Batch se deja en
 `C:\Users\C22373E\OneDrive - EXPERIAN SERVICES CORP\Reconocer - Macondo - Reconocer - Kidar\Framework Batch\DEV\`.
-**Lo que sigue sin estar escrito es el nombre de la rama de Bitbucket del
-paquete 1353**, que es el otro dato que el traslado necesita.
+
+**EL NOMBRE DE LA RAMA DE BITBUCKET DEL 1353 SIGUE SIN ESTAR ESCRITO, Y YA NO
+HACE FALTA PREGUNTARLO: el clon la trae en checkout.** `git -C <clon>
+rev-parse --abbrev-ref HEAD` la resuelve, de modo que el bloque de traslado
+puede tomarla de ahi en vez de pedirla. **Es hipotesis -- que el clon este en
+la rama del 1353 y no en otra -- y el propio bloque la verifica**: el `rm`,
+el `checkout` y el `commit` caen sobre la rama que ese comando imprima, asi
+que se lee antes de seguir.
 
 
 ## Tres datos de ambiente que cerraron preguntas abiertas
