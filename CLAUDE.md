@@ -945,6 +945,35 @@ abajo: aqui ni inventario hay, hay una cita. Se pide en este orden -- existe?,
 en que base?, con que columnas? -- y solo entonces las filas. Detalle en la
 seccion 1c de la peticion.
 
+**Y UNO DE LOS CINCO YA LLEGO Y NO BASTA: `V_ACTIVIDAD_ECONO_CIIU` VIENE SIN LA
+COLUMNA QUE HACE UNICA SU LLAVE (2026-12-13).** Entregado y guardado en
+`docs/legado_teradata/reconocer/catalogos/REC_VISTA - V_Actividad_Econo_CIIU.csv`,
+1.971 filas y tres columnas. Medido sobre el archivo:
+
+| Medida | Valor |
+|---|---|
+| `Cod_DW_Act_Econo_CIIU` | 1.971 distintos, cero repetidos |
+| `Cod_Act_Econo_CIIU_Fte`, **la unica llave que tenemos** | **916 distintos**: 843 codigos con mas de una fila |
+| de esos 843 | 602 repiten descripcion, **241 traen descripciones DISTINTAS** |
+| el prefijo `(*)` como desempate | **no sirve: 0 de 843** |
+
+**El join del legado va por `COD_DW_ACT_ECONO_CIIU`, el surrogate del DWH, y
+nosotros no lo tenemos**: el insumo trae `cod_act_econo_ciiu_fte`
+(`sp_novedades_actividad_economica_edf.sql:149`). Unir por ahi multiplicaria
+hasta x3 y en 241 grupos el valor dependeria de que fila gane.
+
+**Falta `VERSION_CODIFICACION_CIIU`**, que es con la que el legado desempata
+(`Novedad.sql:3185`, `:3198`, `:3358`) y la que poblaria `version` (`:151`). Con
+ella `NOV-AE-06` cierra y las dos columnas se pueblan; sin ella no se cablea --
+un desempate inventado seria una divergencia disfrazada de criterio cumplido,
+igual que `F3-09` y `F3-10`.
+
+**LA REGLA QUE QUEDA: un catalogo entregado no esta entregado hasta que su LLAVE
+es unica contra la columna que de verdad tenemos**, y eso se mide con `COUNT(*)`
+contra `COUNT(DISTINCT llave)` sobre el propio archivo, antes de escribir una
+linea de DDL. Van CUATRO de los nueve resueltos a medias por la llave y no por
+el dato.
+
 **Y NO HAY NADA EN CONFLUENCE: cuatro CQL el 2026-12-13, cero menciones de los
 cinco nombres.** El unico rastro es un adjunto de 2019
 (`Requerimiento_NuevoReconocer_CU3.docx`, espacio `SPEPRO`, pagina 345243921);
