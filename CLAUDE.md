@@ -329,8 +329,27 @@ Bitbucket, el sitio es un paso del pipeline, no el repo.
 prueba que no admite lectura alternativa: **STRCT desplego verde un dia y al
 siguiente fallo identico, con el mismo paquete y sin un commit de por medio.**
 Cuatro hipotesis mias cayeron por buscar la causa en el repo. Escalado a
-DevSecOps. El paquete esta verificado contra el remoto de Bitbucket: 151
-archivos bajo `deploy/redshift/SLCOPRBA-1353/`.
+DevSecOps. El paquete esta verificado contra el remoto de Bitbucket.
+
+**Y EL CONTEO DE ARCHIVOS ES POR REPO, QUE ES LO QUE ESTA LINEA DABA MAL
+(2026-12-13).** Decia **151** a secas, como si fuera el numero del paquete, y
+es el de **dt**. Medido hoy sobre `claude/happy-einstein-k6okvc`:
+
+| Repo | Archivos bajo `deploy/redshift` |
+|---|---|
+| strct | **106** |
+| pgm | **250** |
+| dt | **75** |
+
+Lo pago un bloque de traslado que asertaba 151 en strct: paro en seco con el
+paquete **completo**, 106 de 106. Un falso rojo, no un fallo. **La leccion de
+metodo es la de siempre, una vuelta mas: un numero propio se deriva, no se
+recuerda.** Hoy el bloque saca el esperado de
+`git ls-tree -r --name-only github/<rama> -- deploy/redshift` tras el fetch, de
+modo que no hay literal que envejecer, y **lo que zanja sigue siendo el hash de
+arbol**: `git rev-parse <ref>:deploy/redshift/SLCOPRBA-1353` en los dos lados.
+Medido en el traslado de strct de hoy: `9af81e25...` identico, commit `546b9a3`
+sobre `feature/SLCOPRBA-1449-strct-reales`.
 
 **EL ONBOARDING DE DEVSECOPS ES UN PASO APARTE, Y LOS REPOS NUEVOS NO LO
 TIENEN (job DEV/DATABASE #451).** Con el `.jenkins.yml` correcto el build
