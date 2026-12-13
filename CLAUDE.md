@@ -1060,8 +1060,8 @@ dependen de un tercero:
 | `estrato` | **CABLEADA**, y su fuente buena es GEO | `xpm_location."location.val.stratum"` |
 | `zona` | se CALCULA del DANE, no es catalogo | seria divergencia nuestra |
 | `localidad` | **CABLEADA**: se llama `contactburroughs` | `contactinformations.val.contactburroughs` |
-| `tipo` | **si** es catalogo y se le pide a John | llave de texto, ya la tenemos |
-| `tipo_cuenta` | **si** falta, y le falta la LLAVE | `cod_dw_direccion_electronica` |
+| `tipo` | **si** es catalogo y se le pide a John | llave de TEXTO, ya la tenemos: basta el CSV |
+| `tipo_cuenta` | **NULL POR DISENO, decision cerrada** | el join va por un surrogate del DWH |
 
 **LAS TRES DE EDF ESTABAN A UN `SELECT` DE DISTANCIA Y NADIE LAS HABIA
 BUSCADO.** Las dos primeras cuelgan de `ci` y el estrato de `loc`, que **ya
@@ -1099,6 +1099,49 @@ PALABRA no mide el universo de un catalogo de columnas.** Lo que lo mide es
 listar las columnas de la tabla. Alli lo que encontro la pagina fue buscar por
 el termino de NEGOCIO en vez de por el nombre de la vista; aqui, listar en vez
 de buscar. Van dos veces en el mismo dia con la misma forma.
+
+**Y `tipo_cuenta` SE CIERRA COMO DECISION, NO COMO PENDIENTE (2026-12-13,
+usuario: *"edf no tiene como publicarla, supongo que debemos seguir dejando en
+null"*).** Esta bitacora decia que la llave era `cod_dw_direccion_electronica`
+y **era falso**: son DOS saltos y el primero va por `COD_DW_UBIC`
+(`Novedad.sql:8170-8173`).
+
+```
+TMP_UBICA_ETAPA_6.COD_DW_UBIC
+  -> V_DIRECCION_ELECTRONICA  por COD_DW_UBIC        -> COD_DW_TIPO_CORREO
+    -> V_TIPO_CORREO          por COD_DW_TIPO_CORREO -> DESCRIPCION_TIPO_CORREO
+```
+
+**Eso cambia el diagnostico y no el resultado.** `COD_DW_UBIC` si existe en
+nuestro modelo, pero el nuestro es un **hash propio** --
+`FNV_HASH(texto estandarizado || '|' || DANE)` -- y no el surrogate del DWH de
+Teradata: aunque EDF publicara `V_DIRECCION_ELECTRONICA` tal cual, sus llaves
+no casarian. **Es el mismo bloqueo que `COD_DW_ACT_ECONO_CIIU`**, y van dos.
+
+| Lo que se pedia | Por que no sirve |
+|---|---|
+| el CSV de `V_TIPO_CORREO` a catalogos | sin el primer salto no hay codigo que traducir |
+| `V_DIRECCION_ELECTRONICA` a EDF | es relacion de dato, y su `COD_DW_UBIC` es de Teradata |
+
+**LO UNICO QUE LO DESBLOQUEARIA es que EDF publique el tipo del correo COLGADO
+DEL CONTACTO, por `(id, index)`** -- la llave que SI compartimos, exactamente
+como ya hace con `contacttype`. Mientras tanto la columna sale NULL **por
+diseno**, igual que las cinco que el legado deja en blanco y que `NOV-UB-09`
+verifica que SIGAN en blanco: no se vuelve a abrir como si fuera un defecto.
+
+**Y LA PRUEBA DE QUE NO HABIA SUSTITUTO ESTA MEDIDA, no supuesta:** de las
+**1.071** columnas del catalogo de DEV, **57** llevan `type`/`tipo` y ninguna es
+el tipo de un correo -- las de cuenta son financieras (`accounttype`,
+`subaccounttype`, `typeofcredit`). El unico candidato plausible murio igual: el
+`contacttype` de las filas con `@` vale **10 en el 99,95%** (195.643 de
+195.744), que es un codigo de CANAL. Y `standardizedtipo`, que sonaba a `tipo`,
+resulto ser la FORMA de la direccion -- `VIA` 289.107, `DESCRIPTIVE` 36.654,
+`UNDETERMINED` 15.172, `RURAL` 10.997, `MANZANA` 4.061 --, que es otro dominio.
+
+**CON ESO EL PENDIENTE DE UBICACION SE QUEDA EN UNA SOLA COSA: el CSV de
+`V_Hom_TipoUbic_Dir_Linea` a John**, que es ademas el unico de los nueve
+objetos que un volcado resuelve de verdad, porque su llave es TEXTO
+(`Descripcion_Tipo_Ubicacion_Dir`, `Novedad.sql:8279`) y ya la tenemos.
 
 ### LA REGLA QUE QUEDA: LA COBERTURA DE DEV NO DECIDE SI UNA COLUMNA SE CABLEA. DECIDE LA GUARDA DE FORMA
 

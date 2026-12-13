@@ -627,8 +627,28 @@ BEGIN
     CAST(CASE WHEN e6.descripcion_tipo_ubicacion = 'Geografica'
               THEN e6.dato ELSE e6.texto_ubicacion END AS VARCHAR(201))  AS dato,
     e6.estrato,
-    CAST(NULL AS VARCHAR(30))                           AS tipo,         -- BLOQUEADA: falta V_Hom_TipoUbic_Dir_Linea
-    CAST(NULL AS VARCHAR(30))                           AS zona,         -- BLOQUEADA: falta V_Hom_Zona_Linea
+    -- 2026-12-13: tipo ES LO UNICO QUE SIGUE ESPERANDO UN CATALOGO, y es el
+    -- unico de los nueve que un volcado CSV resuelve de verdad: el legado une
+    -- V_Hom_TipoUbic_Dir_Linea por Descripcion_Tipo_Ubicacion_Dir
+    -- (Novedad.sql:8279), que es TEXTO y ya lo tenemos en
+    -- descripcion_tipo_ubicacion_dir. Es decir, llega el CSV y se cablea.
+    CAST(NULL AS VARCHAR(30))                           AS tipo,         -- BLOQUEADA: falta V_Hom_TipoUbic_Dir_Linea (unico que basta un volcado)
+    -- zona: NULL POR DISENO Y DECISION CERRADA, NO PENDIENTE. Tres cosas
+    -- medidas el 2026-12-13, y las tres apuntan al mismo sitio:
+    --   * la llave del legado, cod_dw_zona_ubicacion (Novedad.sql:7683), NO
+    --     existe en los cuatro paquetes ni en las 1.071 columnas del
+    --     catalogo de DEV: cero de zona / zone / urban / rural;
+    --   * la pagina 'Documentacion HDC + Reconocer' (Confluence CCH 603075232)
+    --     dice que BDLDI3 la CALCULA del DANE normalizado, sin catalogo, y
+    --     nuestro 24_ddl_catalogo_divipola_cabecera.sql:13 ya trae esa regla
+    --     (termina en 000 -> urbano);
+    --   * pero el legado de Novedades NO calcula: une por catalogo
+    --     (Novedad.sql:7671-7672), y un grep de URB/RUR en sus 406 KB da CERO.
+    -- De modo que calcularla seria DIVERGENCIA nuestra, no paridad, y pedir el
+    -- catalogo es pedir algo que no se puede unir. NO SE PIDE Y NO SE CALCULA.
+    -- (Hay un tercer camino anotado y no tomado: standardizedtipo = 'RURAL',
+    -- 10.997 filas en DEV, que es senal directa del origen. Misma objecion.)
+    CAST(NULL AS VARCHAR(30))                           AS zona,         -- NULL POR DISENO: ver la nota de arriba
     -- 2026-10-21 (D-NOV-05): el centinela '' del legado, COALESCE(CIUDAD,'')
     -- y COALESCE(DEPARTAMENTO,'') (Novedad.sql:8354-8355). Con NULL la etapa 2
     -- no casaba con la agregacion por igualdad y dejaba los dos contadores en
@@ -664,7 +684,33 @@ BEGIN
     CAST(NULL AS VARCHAR(1))                            AS es_tipo_est,  -- NULL literal en el legado
     CAST(NULL AS VARCHAR(1))                            AS es_tipo_cdi,  -- NULL literal en el legado
     CASE WHEN e6.descripcion_tipo_ubicacion_dir = 'LAB' THEN '1' ELSE '0' END AS es_tipo_lab,
-    CAST(NULL AS VARCHAR(1))                            AS tipo_cuenta,  -- BLOQUEADA: falta V_TIPO_CORREO
+    -- tipo_cuenta: NULL POR DISENO Y DECISION CERRADA (2026-12-13, usuario).
+    -- NO ES QUE FALTE UN CATALOGO: SON DOS SALTOS Y EL PRIMERO NO SE PUEDE
+    -- DAR. El legado hace (Novedad.sql:8170-8173):
+    --   TMP_UBICA_ETAPA_6.COD_DW_UBIC
+    --     -> V_DIRECCION_ELECTRONICA  por COD_DW_UBIC        -> COD_DW_TIPO_CORREO
+    --       -> V_TIPO_CORREO          por COD_DW_TIPO_CORREO -> DESCRIPCION_TIPO_CORREO
+    -- V_DIRECCION_ELECTRONICA no es un catalogo de dominio: es una RELACION
+    -- de dato, una fila por ubicacion. Y su llave, COD_DW_UBIC, es el
+    -- surrogate del DWH de Teradata, mientras que el NUESTRO es un hash
+    -- propio -- FNV_HASH(texto estandarizado || '|' || DANE),
+    -- 02_vistas_insumo_edf_views.sql --, de modo que aunque EDF publicara esa
+    -- relacion tal cual, sus llaves no casarian con las nuestras. Es el mismo
+    -- bloqueo que COD_DW_ACT_ECONO_CIIU en el CIIU: el join del legado va por
+    -- un surrogate del DWH que nosotros no tenemos ni podemos derivar.
+    -- LO UNICO QUE LO DESBLOQUEARIA es que EDF publique el tipo del correo
+    -- COLGADO DEL CONTACTO, por (id, index), que es la llave que SI
+    -- compartimos -- exactamente como ya hace con contacttype.
+    -- MEDIDO, NO SUPUESTO, sobre las 1.071 columnas del catalogo de DEV: 57
+    -- llevan type/tipo y NINGUNA es el tipo de un correo -- las de cuenta son
+    -- financieras (accounttype, subaccounttype, typeofcredit). Y el candidato
+    -- que parecia servir murio medido: el contacttype de las filas con '@'
+    -- vale 10 en el 99,95% (195.643 de 195.744), que es un codigo de CANAL.
+    -- NO SE LE PIDE NADA A NADIE POR ESTA COLUMNA. Es el hermano del
+    -- indicativo, donde la llave que faltaba era cod_dw_telefono: alli se
+    -- salvo porque el dato viajaba dentro del propio numero, y aqui no hay
+    -- equivalente.
+    CAST(NULL AS VARCHAR(1))                            AS tipo_cuenta,  -- NULL POR DISENO: ver la nota de arriba
     e6.cod_dw_ubic,
     e6.cod_dw_direccion_fisica,
     CAST(NULL AS BIGINT)                                AS cod_dw_telefono,              -- sin origen en edf_views
