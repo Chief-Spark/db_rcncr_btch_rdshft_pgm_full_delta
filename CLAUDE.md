@@ -974,13 +974,48 @@ contra `COUNT(DISTINCT llave)` sobre el propio archivo, antes de escribir una
 linea de DDL. Van CUATRO de los nueve resueltos a medias por la llave y no por
 el dato.
 
-**Y NO HAY NADA EN CONFLUENCE: cuatro CQL el 2026-12-13, cero menciones de los
-cinco nombres.** El unico rastro es un adjunto de 2019
+**Y EN CONFLUENCE NO HAY NI UNA MENCION DE LOS CINCO NOMBRES: seis CQL el
+2026-12-13.** El unico rastro es un adjunto de 2019
 (`Requerimiento_NuevoReconocer_CU3.docx`, espacio `SPEPRO`, pagina 345243921);
 los demas aciertos son homonimos -- `TELEFONO_FIJO` como columna de un archivo
 plano de CIREX. **La leccion ya escrita, por si alguien repite la busqueda: una
 sola CQL no mide el universo**, y un nombre que aparece en un documento no
 prueba que exista el dato.
+
+**PERO BUSCAR POR EL TERMINO DE NEGOCIO Y NO POR EL NOMBRE DE LA VISTA SI
+ENCONTRO ALGO, Y CAMBIA DOS DE LAS CUATRO COLUMNAS: `zona` SE CALCULA DEL DANE
+Y `estrato` SALE DE LA CARTOGRAFIA.** La pagina es
+`Documentacion HDC + Reconocer` (espacio `CCH`, 603075232, 2026-12-08), que
+documenta campo por campo lo que el consumidor VE en el informe de HDC Ley
+producto 64:
+
+| Campo del informe | Como lo obtiene, segun esa pagina |
+|---|---|
+| **Zona** (seccion 3.5) | *"BDLDI3 calcula el codigo U/R a partir del DANE normalizado"*, y el helper cambia `U` por `URB` y `R` por `RUR`. **Ningun catalogo** |
+| **Estrato** (seccion 3.3) | *"la etapa host busca el dato en la coincidencia cartografica"* y *"no aplica un catalogo"*. Es ArcGIS, o sea el contrato GEO |
+| Tipo (seccion 3.4) | tres banderas booleanas -- residencia, laboral, correspondencia -- que componen `RES - LAB - CRR`. Tampoco es catalogo |
+
+**Y LA LLAVE DEL CALCULO YA LA RECIBIMOS, MEDIDA EN NUESTRO PROPIO CODIGO:**
+`24_ddl_catalogo_divipola_cabecera.sql:13` dice *"Solo cabeceras: codigo de 8
+digitos terminado en 000"*, y su siembra lo confirma -- `5001000` es Medellin
+cabecera. La regla del host es exactamente esa: **termina en `000` -> urbano,
+si no -> rural**. De modo que `V_ZONA_UBICACION`, `V_Hom_Zona_Linea` y la
+llave `cod_dw_zona_ubicacion` **salen de la lista de lo que hay que pedir**.
+
+**PERO SERIA DIVERGENCIA NUESTRA, NO PARIDAD, Y ASI HAY QUE ESCRIBIRLO.** El
+legado de Novedades **no** calcula nada: une por catalogo
+(`Novedad.sql:7671-7672`, `:7683`), y un `grep` de `URB`/`RUR` en los 406 KB de
+ese archivo da **cero**. El calculo por DANE es de OTRO componente -- el host
+del HDC --, igual de legitimo para el negocio y distinto del AS-IS que portamos:
+misma clase que la herencia de geografia de la tanda B.
+
+**Y FALTA UNA MEDICION QUE PUEDE TUMBARLO, de modo que hoy es hipotesis:**
+`cod_dw_ciudad` es INTEGER, asi que Medellin viaja como `5001000` -- se pierde
+el cero de cabeza y los tres ultimos digitos no se alteran, con lo que la regla
+aguanta --, **pero un DANE de CINCO digitos (solo municipio, sin centro
+poblado) no tiene que leer**. Antes de cablear hay que contar en DEV cuantos
+`codigo_dane` traen 7-8 digitos y cuantos 5. Sin ese numero, cablearlo es
+suponer.
 
 **~~UN RIESGO HEREDADO QUE TOCA LO YA DESPLEGADO~~ CERRADO (2026-10-23).** Esta
 nota decia que nuestras vistas asignaban `cod_dw_persona_ubic = ci.id` y que eso
