@@ -1271,9 +1271,19 @@ son el mismo intervalo seis veces. El reparto fino solo sale de
 
 ### Que NO prueba, y que queda
 
-- **no prueba nada del DELTA con cambios reales**: para eso el datashare tiene
-  que moverse, y eso no lo controlamos. Son dos cifras con etiqueta distinta y
-  nunca una;
+- **no prueba nada del DELTA con cambios reales, y en DEV NO SE PODRA NUNCA**
+  (usuario, 2026-12-13): *"en dev los datos de edf casi no cambian"*. De modo
+  que todo DELTA lanzado en DEV medira el suelo y `ventana_por_fecha` seguira
+  igualando a `ventana_en_la_frontera` corrida tras corrida, con las mismas 50
+  relaciones reentrando. **No es una medicion que salio pobre: es que en DEV la
+  otra cifra no existe.** Por eso el modo incremental se certifica en el
+  **mock**, que es el unico sitio donde podemos provocar los cambios que lo
+  prueban -- la decision del 2026-10-30 era la correcta --, y el coste real del
+  DELTA solo se mide en PDN;
+- **y eso hace el hallazgo de tiempos mas fuerte, no mas debil**: el DELTA hizo
+  lo MINIMO posible -- 30,5% del universo y cero novedad -- y aun asi tardo lo
+  mismo que el FULL. Si ya empata en el mejor caso, con cambios reales solo
+  puede ser peor;
 - **no hubo corridas manuales envenenando el watermark**: `unif_control` trae
   exactamente dos filas, el FULL y este DELTA, y el `MAX(watermark_nuevo)` sin
   acotar por lote resolvio bien;
