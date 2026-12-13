@@ -3369,3 +3369,61 @@ en el mismo commit que el espejo.
   `IN (4, 5) THEN 'Telefono'`. **Un detector que busca un fragmento en vez del
   predicado entero acusa al codigo bueno**, que es la hermana de la quinta
   medida equivocada. La senal valida es `cod_dw_contacto_propio`, que dio 5.
+
+### LA AGREGADA NO ES UNICA POR LA LLAVE DE SU PROPIO UPSERT, Y LO ROMPIO LA TANDA B (2026-12-13)
+
+**MEDIDO EN DEV, SIN JOIN Y POR TANTO SIN INFLAR NADA.** La llave del
+`DELETE USING` del cargador son SIETE columnas --
+`(info_basica, tipo_identificacion, numero_identificacion, ubicacion_dato,
+ubicacion_codigodane, ubicacion_ciudad, ubicacion_departamento)`,
+`sp_novedades_cargar_mat_ubi_agregada_edf.sql:196-204` -- y la tabla trae mas
+filas que llaves en los tres canales:
+
+| Clase | `etapa_final` filas / llaves | `mat_ubicacion_agregada` filas / llaves |
+|---|---|---|
+| **DIR** | 83.672 / 83.672 | **83.672 / 83.672** |
+| EMAIL | 82.591 / 76.701 | **103.675 / 76.701** |
+| CEL | 64.455 / 60.659 | **66.813 / 60.659** |
+| TEL | 19.623 / 17.877 | **36.672 / 17.877** |
+
+**SON DOS DEFECTOS DISTINTOS Y CONVIENE NO FUNDIRLOS:**
+
+1. **`stg_nov_ubiagr_etapa_final` duplica por llave**, solo en canales
+   (+11.432 en total). La llave de siete del cargador **ES el grano de `a7`**
+   (`sp_novedades_ubi_agregada_edf.sql:245-266`), y `final1` une ese driver
+   contra SIETE tablas por ese mismo grano (`:497-553`): la que traiga mas de
+   una fila por grano multiplica. **El cargador no multiplica, propaga.**
+2. **La MAT trae mas filas que su fuente ya filtrada** por `severidad = 1`
+   (`:232`): +21.084 EMAIL, +18.795 TEL, +6.154 CEL. Con **cero huerfanas**
+   -- toda fila de la MAT casa con la corrida de hoy --, la hipotesis es que
+   el DELETE se materializa tambien con `severidad = 1` (`:191`), de modo que
+   una fila vieja cuya llave hoy no trae severidad 1 no se borra ni se
+   reinserta. **Es hipotesis**: la cierra un `TRUNCATE` de la tabla y una
+   corrida limpia.
+
+**DIR EN CERO EN LOS DOS, Y ESO ES LO QUE SENALA LA CAUSA:** una direccion no
+varia sus atributos dentro del grano; un canal si, porque la tanda B le
+**hereda** la geografia de la direccion del mismo reporte (B3) y el grano la
+incluye. No es el `a8` de las nueve columnas: medido, `filas_a8 = granos` en
+las cuatro clases y `tipo_cuenta` es **NULL siempre**.
+
+**ES TRABAJO ABIERTO, NO UNA LECTURA**, y es la hermana del riesgo que `5d`
+cerro para `mat_info_ubicacion` con cero repetidos: ahi la llave propia
+(`cod_dw_contacto_propio`) lo resolvio, y en la agregada nadie lo habia
+mirado. Un UPSERT sobre una llave que no distingue no es determinista.
+
+**Y TRES MEDIDAS MIAS CAYERON EN ESTA MISMA PREGUNTA**, que es el record de la
+bitacora y la leccion de metodo que queda:
+
+| Dije | Por que era falso |
+|---|---|
+| *"el cero de DIR descarta que el cargador acumule"* | un `DELETE`+`INSERT` por llave deja clavado lo de llave estable y deja residuo de lo demas |
+| *"el multiplicador es `a8`, que agrupa por nueve columnas"* | `filas_a8 = granos`: no multiplica |
+| un `LEFT JOIN` de la MAT contra `etapa_final` para contar huerfanas | el lado derecho no es unico por esa llave, **justo lo que se estaba midiendo**: el `COUNT(*)` salio inflado 21x |
+
+**La regla: para contar duplicados por una llave no se usa un JOIN, se usa
+`COUNT(*)` contra `COUNT(DISTINCT llave)` en la MISMA tabla.** Y un
+`COUNT(DISTINCT)` global no dice si un valor varia DENTRO de un grano; eso
+pide `MIN(x) <> MAX(x)` por grano, que ademas esquiva la trampa del
+`COUNT(DISTINCT)` de Redshift.
+
