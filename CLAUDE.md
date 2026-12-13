@@ -2924,6 +2924,18 @@ no se escribe aqui se pierde, y no es una metafora.
 borra": lo que se quiera conservar entre sesiones se commitea en el mismo turno
 en que se descubre.** Un archivo en el scratchpad no es un entregable.
 
+**LA RUTA DEL REPO EN LA MAQUINA DEL USUARIO (2026-12-13, pedida por el):**
+
+```
+C:\Users\C22373E\Repos\Experian\Calculo-Reconocer_Full_Delta
+```
+
+Y el `.val` del Framework Batch se deja en
+`C:\Users\C22373E\OneDrive - EXPERIAN SERVICES CORP\Reconocer - Macondo - Reconocer - Kidar\Framework Batch\DEV\`.
+**Lo que sigue sin estar escrito es el nombre de la rama de Bitbucket del
+paquete 1353**, que es el otro dato que el traslado necesita.
+
+
 ## Tres datos de ambiente que cerraron preguntas abiertas
 
 | Dato | Como se supo | Estado |
