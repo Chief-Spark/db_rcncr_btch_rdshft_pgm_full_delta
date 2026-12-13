@@ -457,8 +457,19 @@ BEGIN
   SELECT e4.*,
          -- Sin CAST: geo_atributos ya las trae en DECIMAL(10,6), que es el
          -- tipo del contrato desde la politica de tipos de SLCOPRBA-1355.
-         g.latitud,
-         g.longitud,
+         --
+         -- LAS COORDENADAS SON SOLO DE LA DIRECCION (2026-12-13). Un telefono
+         -- o un correo no tiene coordenada propia: la rama B3 le hereda la
+         -- direccion de la que cuelga (d.cod_dw_ubic), y dos contactos con el
+         -- MISMO valor_contacto pueden colgar de direcciones distintas. La
+         -- agregada agrupa por (persona, dato, codigo_dane, ciudad,
+         -- departamento) -- sin cod_dw_persona_ubic --, de modo que esos dos
+         -- caen en la MISMA llave con latitud distinta, a11 devuelve dos filas
+         -- por llave (agrupa por latitud, sp_novedades_ubi_agregada_edf.sql:342-344)
+         -- y FINAL_1 las propaga: medido en DEV, 11.432 duplicados en los tres
+         -- canales y CERO en DIR. Heredar la coordenada era inventar dato.
+         CASE WHEN e4.canal_contacto IS NULL THEN g.latitud  END AS latitud,
+         CASE WHEN e4.canal_contacto IS NULL THEN g.longitud END AS longitud,
          CAST(NULL AS VARCHAR(100))      AS barrio,         -- BLOQUEADA: contrato GEO sin pinar
          CAST(NULL AS VARCHAR(100))      AS localidad,      -- BLOQUEADA: sin columna de origen
          CAST(NULL AS VARCHAR(20))       AS codigo_postal,  -- BLOQUEADA: sin columna de origen
