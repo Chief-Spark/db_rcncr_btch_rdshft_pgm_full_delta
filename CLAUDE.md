@@ -3465,11 +3465,44 @@ misma ciudad y mismo DANE, pero **coordenada y zona distintas**. En DIR el
 no colapsa nada. **En el legado el caso no existe** (una ubicacion, una
 coordenada): no hay conducta que reproducir, es divergencia de la tanda B.
 
-**LA SALIDA RECOMENDADA ES UNA LINEA**, y no se toca todavia: en la rama de
-canales del `UNION ALL` de B3, dejar `latitud`, `longitud` y `zona` en NULL --
-un telefono no tiene coordenada propia y heredarla de una de sus direcciones
-es inventar dato. **Antes va el `TRUNCATE` de `mat_ubicacion_agregada` y una
-corrida limpia**, porque los 10.521 duplicados NO cubren los +46.000 de EMAIL
-y los dos defectos hay que separarlos antes de arreglar uno.
+**~~LA SALIDA RECOMENDADA ES UNA LINEA~~ HECHA Y CERRADA EN DEV CON DATO REAL
+(2026-12-13, pgm SLCOPRBA-1450 `a8befb0`).** En la rama de canales del
+`UNION ALL` de B3, `latitud` y `longitud` pasan a
+`CASE WHEN e4.canal_contacto IS NULL THEN g.<col> END`
+(`sp_novedades_ubicacion_edf.sql`, etapa 6, y su espejo REGENERADO con
+`tools/gen_novedades_espejo_mock.py`). **Y el ajuste eran DOS columnas, no
+tres**: `zona` ya era `CAST(NULL AS VARCHAR(30))` en `:555`, porque su
+catalogo es uno de los nueve que no llegaron.
+
+**EL RESULTADO, medido tras `TRUNCATE` + FULL del Framework, y los DOS
+defectos cerraron juntos:**
+
+| Clase | Antes `filas / llaves` | Despues |
+|---|---|---|
+| **DIR** | 83.672 / 83.672 | **83.672 / 83.672** -- clavado |
+| EMAIL | 103.675 / 76.701 | **76.701 / 76.701** |
+| CEL | 66.813 / 60.659 | **60.659 / 60.659** |
+| TEL | 36.672 / 17.877 | **17.877 / 17.877** |
+
+Y la comprobacion que NO se habia pedido y cuadra sola:
+60.659 + 83.672 + 76.701 + 17.877 = **238.909**, que es exactamente el
+`en_el_grano_agregada` que el bloque `5f` midio sobre la etapa 2. **La MAT ya
+no trae una fila que su fuente no tenga en el grano**, y eso es mas fuerte que
+los cuatro `filas = llaves` por separado: cierra la cadena entera.
+
+Los tres canales dan **cero** `latitud`, `longitud` y `zona`; DIR conserva
+**76.876 de 83.672** con coordenada (91,9%: las `M` de ArcGIS, no las `U`).
+`mat_info_ubicacion` no se movio -- **254.515 filas / 254.515 ids / 0
+repetidos** --, que era el riesgo de que el `UNION ALL` se filtrara.
+
+**EL `TRUNCATE` NO ERA OPCIONAL, Y ES LA PARTE TRANSFERIBLE.** Los 10.521
+granos de `a9`/`a11` NO cubrian los +21.084 de EMAIL: el resto era residuo
+que el `DELETE USING` por `severidad = 1` (`:191`) dejaba clavado. Con el
+ajuste solo, EMAIL habria bajado a 82.591/76.701 y se habria leido como "el
+arreglo no sirvio". **Dos defectos sobre la misma tabla se separan vaciandola,
+no razonando sobre la resta.**
+
+El bloque `5g` del verificador (`dt/docs/incidentes/fase4_verificacion_dev.sql`)
+deja las tres consultas y el criterio escritos, para no volver a derivarlos.
 
 
