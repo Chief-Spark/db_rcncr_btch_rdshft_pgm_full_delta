@@ -924,6 +924,27 @@ DISENO, no por un catalogo pendiente**, y asi hay que decirlo en el tablero.
 El reparto en dos peticiones esta en `docs/PETICION_CATALOGOS_NOVEDADES.md`,
 seccion 1b.
 
+**Y DE LOS NUEVE OBJETOS NO TENEMOS NI UNA EVIDENCIA DE QUE EXISTAN, DE MODO
+QUE LA PETICION A NO ES UN VOLCADO SINO UNA CONFIRMACION.** Lo unico que
+sabemos es que una linea de `Novedad.sql` los nombra en un `LEFT JOIN`. Medido
+en las cuatro fuentes que hay:
+
+| Fuente | Hallados |
+|---|---|
+| los 21 CSV de `docs/legado_teradata/reconocer/catalogos/` | **0 de 9** (si esta `V_Hom_Tip_Ident_Linea`, el que llego) |
+| `docs/edf_views/catalogos_collibra_2026-10-21.csv`, 308 filas | **0 de 9** |
+| `docs/edf_views/svv_all_tables_2026-10-20.csv`, catalogo de DEV | **0 de 9** |
+| `grep` de `CREATE VIEW` en todo `legado_teradata/` | **0**: ningun DDL |
+
+**Y ni el esquema conocemos**: el legado los cualifica con `'||P_BDVISTA||'`,
+un PARAMETRO del SP (`Novedad.sql:7683`, `:7968`, `:8172`, `:8278-8279`).
+
+**LA REGLA QUE QUEDA: un nombre citado en un SP no prueba que el objeto
+exista.** Es la hermana de "un inventario no es una medicion", un escalon mas
+abajo: aqui ni inventario hay, hay una cita. Se pide en este orden -- existe?,
+en que base?, con que columnas? -- y solo entonces las filas. Detalle en la
+seccion 1c de la peticion.
+
 **Y NO HAY NADA EN CONFLUENCE: cuatro CQL el 2026-12-13, cero menciones de los
 cinco nombres.** El unico rastro es un adjunto de 2019
 (`Requerimiento_NuevoReconocer_CU3.docx`, espacio `SPEPRO`, pagina 345243921);
