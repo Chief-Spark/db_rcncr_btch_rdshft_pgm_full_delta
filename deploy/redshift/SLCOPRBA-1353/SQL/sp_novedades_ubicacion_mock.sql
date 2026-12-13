@@ -536,7 +536,34 @@ BEGIN
     e6.cod_pin_persona                                  AS numero_identificacion,
     e6.cod_dw_persona_ubic                              AS id,
     e6.orden_prioridad                                  AS orden,
-    CAST(NULL AS VARCHAR(20))                           AS indicativo,   -- BLOQUEADA: falta V_TELEFONO_FIJO
+    -- 2026-12-13 (SLCOPRBA-1450): EL INDICATIVO SALE DEL PROPIO NUMERO, NO
+    -- DE UN CATALOGO. Desde 2022 el fijo colombiano son 10 digitos, 60X mas
+    -- siete, de modo que el codigo de area ya viaja dentro. Medido en DEV
+    -- sobre las 20.522 filas TEL: 3.399 (16,6%) lo traen, y los SEIS
+    -- indicativos que salen son reales y correctos -- 605 Caribe, 601 Bogota,
+    -- 604 Antioquia, 606 Eje cafetero, 602 Valle, 607 Santanderes --, sin un
+    -- solo prefijo accidental.
+    --
+    -- EL 79,7% RESTANTE SON NUMEROS DE 7 DIGITOS, el formato anterior a 2022,
+    -- y SE QUEDAN EN NULL A PROPOSITO. Se midio el plan B -- un mapa
+    -- departamento -> indicativo -- y CUBRE 619 de 16.858 (3,7%): el
+    -- departamento de la fila es el de la DIRECCION de la que la tanda B lo
+    -- hereda, no el del telefono, de modo que Bogota sale con CINCO
+    -- indicativos y Atlantico con DOS. Un fijo de Bogota reportado en una
+    -- direccion de Barranquilla es normal, no un error, y el mapa le habria
+    -- puesto 605: PEOR QUE NULL. El legado lo resuelve con
+    -- V_TELEFONO_FIJO.COD_AREA, que es el area DEL TELEFONO (Novedad.sql:7968),
+    -- y esa llave (cod_dw_telefono) no existe en edf_views.
+    --
+    -- NO LLEVA CAST A ENTERO, de modo que la familia D-DEMO-01 no aplica:
+    -- LEFT() sobre texto no puede desbordar y LEN tampoco. La guarda de
+    -- longitud elige la rama, no protege un cast.
+    CAST(CASE WHEN e6.descripcion_tipo_ubicacion = 'Telefono'
+               AND e6.texto_ubicacion ~ '^[0-9]+$'
+               AND LEN(e6.texto_ubicacion) = 10
+               AND LEFT(e6.texto_ubicacion, 2) = '60'
+              THEN LEFT(e6.texto_ubicacion, 3)
+         END AS VARCHAR(20))                            AS indicativo,
     CAST(CASE WHEN e6.descripcion_tipo_ubicacion = 'Geografica'
               THEN e6.dato ELSE e6.texto_ubicacion END AS VARCHAR(201))  AS dato,
     e6.estrato,
