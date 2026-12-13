@@ -374,7 +374,15 @@ BEGIN
               END AS VARCHAR(20))                      AS descripcion_tipo_ubicacion,
          tud.descripcion_tipo_ubicacion_dir,
          CAST(ue.municipio    AS VARCHAR(30))           AS ciudad,
-         CAST(ue.departamento AS VARCHAR(30))           AS departamento
+         CAST(ue.departamento AS VARCHAR(30))           AS departamento,
+         -- 2026-12-13 (SLCOPRBA-1450): las tres columnas que EDF SI publica y
+         -- que esta etapa 9 emitia como CAST(NULL). Vienen del mismo 'ue' que
+         -- la ciudad y el departamento, ya con su guarda de forma puesta en
+         -- la vista (02_vistas_insumo_edf_views.sql). Aqui viajan crudas; el
+         -- CASE por canal se aplica donde se emiten, con latitud y longitud.
+         ue.barrio,
+         ue.codigo_postal,
+         ue.estrato
   FROM   bdm_tempo.stg_nov_ubica_e1 e1
   INNER JOIN bdm_tempo.v_xpm_ubicacion_estandarizada ue
          ON ue.cod_dw_ubic = e1.cod_dw_ubic
@@ -415,6 +423,9 @@ BEGIN
          e3.descripcion_tipo_ubicacion_dir,
          e3.ciudad,
          e3.departamento,
+         e3.barrio,
+         e3.codigo_postal,
+         e3.estrato,
          -- SLCOPRBA-1450 (tanda B): el complemento es de la direccion. Pegarlo
          -- a un telefono daria '3101234567 APTO 201'. El predicado del LEFT
          -- JOIN lo deja fuera, y aqui se emite NULL para que no se arrastre.
@@ -470,10 +481,29 @@ BEGIN
          -- canales y CERO en DIR. Heredar la coordenada era inventar dato.
          CASE WHEN e4.canal_contacto IS NULL THEN g.latitud  END AS latitud,
          CASE WHEN e4.canal_contacto IS NULL THEN g.longitud END AS longitud,
-         CAST(NULL AS VARCHAR(100))      AS barrio,         -- BLOQUEADA: contrato GEO sin pinar
-         CAST(NULL AS VARCHAR(100))      AS localidad,      -- BLOQUEADA: sin columna de origen
-         CAST(NULL AS VARCHAR(20))       AS codigo_postal,  -- BLOQUEADA: sin columna de origen
-         CAST(NULL AS VARCHAR(10))       AS estrato         -- BLOQUEADA: contrato GEO sin pinar
+         -- 2026-12-13 (SLCOPRBA-1450): BARRIO, CODIGO POSTAL Y ESTRATO DEJAN
+         -- DE SER NULL LITERAL. Las tres estaban marcadas BLOQUEADA y las
+         -- tres existen en el datashare, medidas contra el catalogo de DEV
+         -- (docs/edf_views/svv_all_columns_2026-10-20.csv): contactneighborhood
+         -- y contactzipcode en xpm_location_val_contactinformations, y
+         -- location.val.stratum en xpm_location. La guarda de forma de cada
+         -- una vive en 02_vistas_insumo_edf_views.sql, no aqui.
+         --
+         -- VAN SOLO PARA LA DIRECCION, Y NO ES UNA PRECAUCION: las tres
+         -- agrupan en un grano de la agregada que NO esta en la llave de
+         -- siete del cargador -- barrio en sp_novedades_ubi_agregada_edf.sql:324,
+         -- estrato en a9 (:305-307), codigo_postal en a11 (:342-344) --, de
+         -- modo que heredarlas a un canal reabre exactamente los 11.432
+         -- duplicados que se cerraron esta manana con latitud y longitud. Un
+         -- telefono cuelga de varias direcciones y cada una trae su barrio.
+         --
+         -- localidad SIGUE EN NULL y ahora con el motivo medido: cero
+         -- coincidencias de localidad / locality / comuna en las 1.071
+         -- columnas del catalogo de DEV. No es que falte buscarla.
+         CASE WHEN e4.canal_contacto IS NULL THEN e4.barrio        END AS barrio,
+         CAST(NULL AS VARCHAR(100))      AS localidad,      -- BLOQUEADA: no existe en edf_views
+         CASE WHEN e4.canal_contacto IS NULL THEN e4.codigo_postal END AS codigo_postal,
+         CASE WHEN e4.canal_contacto IS NULL THEN e4.estrato       END AS estrato
   FROM   bdm_tempo.stg_nov_ubica_e4 e4
   LEFT JOIN (
     SELECT cod_dw_ubic, latitud, longitud
