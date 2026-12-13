@@ -891,12 +891,46 @@ watermark sale del MAX del DATO, nunca de la fecha de ejecucion.** Y
 cuantos por fecha nula, y exige que los primeros sean > 0. Un criterio que no
 separa las dos ramas deja pasar justo esto.
 
-**LO QUE FALTA, Y ES PETICION, NO CODIGO:** nueve catalogos que el SP consume
-y no se entregaron (`TIPO`, `ZONA`, `TIPO_IDENTIFICACION`, `INDICATIVO` y
-`TIPO_CUENTA` salen NULL por eso), las cuatro columnas del contrato GEO sin
-pinar (`BARRIO`, `ESTRATO`, `LOCALIDAD`, `CODIGO_POSTAL`), y el reexport de
-`V_Geografia` y `V_Cod_Entrega_Dato`, que **llegaron truncados a 1000 filas
+**LO QUE FALTA, Y ES PETICION, NO CODIGO.** Las cuatro columnas del contrato
+GEO sin pinar (`BARRIO`, `ESTRATO`, `LOCALIDAD`, `CODIGO_POSTAL`) y el reexport
+de `V_Geografia` y `V_Cod_Entrega_Dato`, que **llegaron truncados a 1000 filas
 exactas**. Detalle en `docs/PETICION_CATALOGOS_NOVEDADES.md`.
+
+**Y DE LOS CATALOGOS QUEDAN CUATRO COLUMNAS, NO CINCO: `TIPO_IDENTIFICACION`
+SE PUEBLA DESDE EL 2026-10-21.** Esta linea decia "nueve catalogos" y listaba
+esa columna entre las que salen NULL; es falso, su catalogo llego y el join
+esta vivo en `sp_novedades_ubicacion_edf.sql:558-560`.
+
+**Y LAS CUATRO QUE QUEDAN NO SE PIDEN AL MISMO DUENO, QUE ES LO QUE HACIA LA
+PETICION INEJECUTABLE (2026-12-13).** El bloqueo no es el catalogo: es la
+**llave** con la que el legado lo une, y tres de las cuatro no tienen llave.
+
+| Columna | Que falta | Llave | Basta un volcado? | Dueno |
+|---|---|---|---|---|
+| `tipo` | `V_Hom_TipoUbic_Dir_Linea` | `Descripcion_Tipo_Ubicacion_Dir`, **texto, ya lo tenemos** (`Novedad.sql:8279`) | **SI** | catalogos |
+| `zona` | `V_ZONA_UBICACION` + `V_Hom_Zona_Linea` | `cod_dw_zona_ubicacion` (`:7683`), **no existe en los tres paquetes** | **NO** | **EDF** |
+| `indicativo` | `V_TELEFONO_FIJO` | `cod_dw_telefono` (`:7968`), en NULL (`sp_novedades_ubicacion_edf.sql:605`) | **NO** | **EDF** |
+| `tipo_cuenta` | `V_TIPO_CORREO` + `V_DIRECCION_ELECTRONICA` | `cod_dw_direccion_electronica` (`:8172`), en NULL (`:606`) | **NO** | **EDF** |
+
+**DOS DE LOS CINCO OBJETOS NO SON CATALOGOS DE DOMINIO: SON RELACIONES DE
+DATO.** `V_TELEFONO_FIJO` se une por `COD_DW_TELEFONO` y
+`V_DIRECCION_ELECTRONICA` por `COD_DW_UBIC` -- una fila por telefono y una por
+ubicacion, no un dominio de codigos --, de modo que **pedirlas como volcado CSV
+es pedirlas a quien no puede darlas**, y aun entregadas no servirian sin la
+llave. Son la `DIVERGENCIA 4` que el propio SP ya declara (`:24`, `:508`).
+
+**La consecuencia: `zona`, `indicativo` y `tipo_cuenta` estan en NULL por
+DISENO, no por un catalogo pendiente**, y asi hay que decirlo en el tablero.
+El reparto en dos peticiones esta en `docs/PETICION_CATALOGOS_NOVEDADES.md`,
+seccion 1b.
+
+**Y NO HAY NADA EN CONFLUENCE: cuatro CQL el 2026-12-13, cero menciones de los
+cinco nombres.** El unico rastro es un adjunto de 2019
+(`Requerimiento_NuevoReconocer_CU3.docx`, espacio `SPEPRO`, pagina 345243921);
+los demas aciertos son homonimos -- `TELEFONO_FIJO` como columna de un archivo
+plano de CIREX. **La leccion ya escrita, por si alguien repite la busqueda: una
+sola CQL no mide el universo**, y un nombre que aparece en un documento no
+prueba que exista el dato.
 
 **~~UN RIESGO HEREDADO QUE TOCA LO YA DESPLEGADO~~ CERRADO (2026-10-23).** Esta
 nota decia que nuestras vistas asignaban `cod_dw_persona_ubic = ci.id` y que eso
