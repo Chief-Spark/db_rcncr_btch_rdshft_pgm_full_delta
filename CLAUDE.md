@@ -929,7 +929,7 @@ cuando ellas corrieron. Leidos los dos SP (2026-10-26):
 
 | Dominio | Causa | Cita |
 |---|---|---|
-| `mat_info_punto_interes` | arranca `FROM bdm_datos.geo_distancias`, tabla que **solo** escribe el COPY de la respuesta de ArcGIS. Con el `UNLOAD` bloqueado por el rol IAM esta vacia y el `FROM` da 0. **Es el mismo bloqueo de permisos de GEO**, no codigo que falte | `sp_novedades_punto_interes_edf.sql:117` |
+| ~~`mat_info_punto_interes`~~ **CERRADO 2026-12-12: 223.587 filas** | arranca `FROM bdm_datos.geo_distancias`, que solo escribe el COPY de la respuesta de ArcGIS. Estuvo en cero hasta que hubo respuesta que cargar; ver la seccion del ciclo GEO con dato real | `sp_novedades_punto_interes_edf.sql:117` |
 | `mat_info_movilidad` | es un **delta contra una foto anterior**, y en una primera corrida no hay foto: *"una persona vista por primera vez no se mudo"*. Es `INNER JOIN` a proposito | `sp_novedades_movilidad_edf.sql:139-142`, comentario en `:122` |
 
 **Y MOVILIDAD ESTA MEDIDA Y CERRADA.** `nov_movilidad_foto` -- la tabla interna
@@ -1132,6 +1132,75 @@ de darla por buena hay que contar en DEV cuantas personas de la RPU traen
 58.878 personas de la RPU, **862** traen `issuedate`, las 862 en la
 identificacion validada y **cero** solo en otra. La tabla tiene 861. El
 `ROW_NUMBER` de `v_xpm_persona_basica` no descarta ninguna fecha.
+
+## El ciclo GEO con dato real: seis de siete dominios, y lo que NO prueba (2026-12-12)
+
+**`mat_info_punto_interes` DEJA DE SALIR EN CERO: 223.587 filas.** Era el
+ultimo dominio que nunca habia producido una fila en DEV ni en QA, y no por
+codigo que faltara: arranca `FROM bdm_datos.geo_distancias`
+(`sp_novedades_punto_interes_edf.sql:117`) y esa tabla solo la llena el COPY
+de la respuesta de ArcGIS, que nunca habia llegado.
+
+**LO QUE SE HIZO: un simulador del sistema EXTERNO para la via real**,
+`dt/docs/geo/gen_respuesta_arcgis.py`, hermano de `sp_geo_simular_arcgis_mock`
+pero del lado de S3. Lee el Insumo_GEO que el exportador dejo en
+`reconocer_input/` y produce los dos archivos del contrato `Salida_Geo.pdf`.
+
+| Medida | Resultado |
+|---|---|
+| Lote 1 | `cargado`, `conteo_cargado` = `conteo_esperado` = **142.437** |
+| `geo_atributos` | **M 102.992** geocodificada, **U 39.445** no geocodificada |
+| `geo_distancias` | **308.976**, 3 puntos de interes por ubicacion con match |
+| `mat_info_punto_interes` | **223.587**, con los **34 de 34** tipos homologados y cero NULL |
+
+**LO QUE ESTO PRUEBA, QUE ES LA CADENA Y NO EL PROVEEDOR:** el contrato de 32
+columnas entra por el COPY, el gate de conteo cuadra, los tres `UPDATE` por
+Status aplican exacto, el cargador de distancias respeta la llave unica
+`(cod_dw_ubic, tipo_punto_interes, cod_punto_interes_host)`, la homologacion
+casa y las siete MAT consumen el resultado.
+
+**LO QUE NO PRUEBA, Y CONVIENE NO VENDERLO:** nada sobre ArcGIS. El contenido
+de los archivos lo escribimos nosotros, de modo que la hipotesis de que la
+col07 traiga el codigo Host sigue abierta -- solo la cierra un archivo real.
+Y **la Regla 3 BAJO de 13 a 10**: las coordenadas sinteticas llevan un
+desplazamiento de +-0,15 grados, unos 15 km, con el que la R3 encuentra menos
+pares cercanos. No dice nada del port.
+
+**`mat_info_movilidad` SIGUE EN CERO Y ESO ES CORRECTO.** Su disparador es que
+cambie el TEXTO de la direccion entre dos corridas
+(`sp_novedades_movilidad_edf.sql:142`); ciudad, codigo DANE y estrato solo
+CLASIFICAN el evento (`:134-137`). Dar coordenadas nuevas no mueve ni una
+fila, y pedirselo seria no haber leido el SP.
+
+**TRES DEFECTOS QUE LA PRUEBA DESTAPO, Y LOS TRES VALEN MAS QUE EL DATO:**
+
+| # | Que | Estado |
+|---|---|---|
+| 1 | **el cargador se caia ante una fila `U` sin coordenadas**, que es justo la que ArcGIS no pudo geocodificar. El cast estaba en el mismo `AND` que su guarda: clase D-DEMO-01 por tercera vez | **ARREGLADO** (pgm SLCOPRBA-1450): el `CAST` pasa al `THEN` de su propio `CASE` y la fila se rechaza sola sin tumbar el Lote |
+| 2 | `V_TIPO_PUNTO_INTERES` no estaba entregado y `descripcion_tipo_punto_interes` iba con el codigo crudo | **ENTREGADO y persistido** (strct SLCOPRBA-1449, 75 filas). De paso **cierra la hipotesis de la llave** de `27_ddl_catalogo_hom_tipo_pto_int.sql`: los 34 `valor_fuente` son un subconjunto de los 75 Host, medido 34 de 34 |
+| 3 | el `\N` del `null_string` **llega como texto literal** y el `''` entrecomillado tampoco sirve | anotado en `dt/docs/geo/README.md`; el simulador escribe coordenadas en todas las filas para esquivarlo |
+
+**Y UNA LECTURA MIA QUE ERA FALSA Y SE CORRIGIO EN CALIENTE:** dije que un
+archivo viejo en `reconocer_output/` envenenaria la siguiente corrida. **No
+lo hace.** El COPY lee el prefijo entero, pero el SP solo recorre los lotes en
+estado `exportado` (`sp_rcn_geo_02_buscar_resultados.sql:180-185`) y el
+cargador se queda solo con las filas de SU lote
+(`sp_geo_cargar_georreferenciacion.sql:221-227`): un lote ya `cargado` no
+vuelve a mirarse. Lo unico que cuesta es leer de mas. **El unico caso que si
+rompe son dos archivos del MISMO lote con contenido distinto.**
+
+**NI EL SP NI EL ROL PUEDEN ARCHIVAR LO CONSUMIDO**, por si alguien lo
+propone: el rol de GEO solo tiene `GetObject` en `reconocer_output/`, y
+Redshift no mueve objetos de S3 desde SQL. Esperar que ArcGIS limpie tampoco
+tiene sentido -- no sabe cuando lo consumimos. Si el bucket crece, la salida
+es una politica de ciclo de vida sobre el prefijo, y va en
+**`TF_RCNCR_WS5_INFRA`**, que es el repo de IaC que crea el bucket y el rol de
+GEO. No en estos cuatro.
+
+**COMO SE REPITE**, que es lo que ahorra el dia siguiente: el procedimiento
+entero, los cuatro errores que costo y el `UPDATE` que devuelve un lote a
+`exportado` para reintentarlo estan en `dt/docs/geo/README.md`, y el
+verificador en `dt/docs/geo/verificar_carga_geo_dev.sql`.
 
 ## El universo real entra al 26%, y las tres cuartas partes que se caen son NITs
 
