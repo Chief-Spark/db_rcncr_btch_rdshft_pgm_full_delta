@@ -361,7 +361,11 @@ BEGIN
          ue.barrio,
          ue.codigo_postal,
          ue.localidad,
-         ue.estrato
+         ue.estrato,
+         -- 2026-12-13 (SLCOPRBA-1450): la FORMA de la direccion estandarizada
+         -- (standardizedtipo: VIA, MANZANA, RURAL, DESCRIPTIVE, UNDETERMINED).
+         -- De aqui sale la zona en la etapa 9.
+         CAST(UPPER(TRIM(ue.tipo_ubicacion)) AS VARCHAR(20))  AS forma_direccion
   FROM   bdm_tempo.stg_mock_nov_ubica_e1 e1
   INNER JOIN bdm_tempo.v_mock_ubicacion_estandarizada ue
          ON ue.cod_dw_ubic = e1.cod_dw_ubic
@@ -411,6 +415,7 @@ BEGIN
          CASE WHEN e3.canal_contacto IS NULL THEN e3.codigo_postal END AS codigo_postal,
          CASE WHEN e3.canal_contacto IS NULL THEN e3.localidad     END AS localidad,
          CASE WHEN e3.canal_contacto IS NULL THEN e3.estrato       END AS estrato,
+         CASE WHEN e3.canal_contacto IS NULL THEN e3.forma_direccion END AS forma_direccion,
          -- SLCOPRBA-1450 (tanda B): el complemento es de la direccion. Pegarlo
          -- a un telefono daria '3101234567 APTO 201'. El predicado del LEFT
          -- JOIN lo deja fuera, y aqui se emite NULL para que no se arrastre.
@@ -613,22 +618,27 @@ BEGIN
     -- (Novedad.sql:8279), que es TEXTO y ya lo tenemos en
     -- descripcion_tipo_ubicacion_dir. Es decir, llega el CSV y se cablea.
     CAST(NULL AS VARCHAR(30))                           AS tipo,         -- BLOQUEADA: falta V_Hom_TipoUbic_Dir_Linea (unico que basta un volcado)
-    -- zona: NULL POR DISENO Y DECISION CERRADA, NO PENDIENTE. Tres cosas
-    -- medidas el 2026-12-13, y las tres apuntan al mismo sitio:
-    --   * la llave del legado, cod_dw_zona_ubicacion (Novedad.sql:7683), NO
-    --     existe en los cuatro paquetes ni en las 1.071 columnas del
-    --     catalogo de DEV: cero de zona / zone / urban / rural;
-    --   * la pagina 'Documentacion HDC + Reconocer' (Confluence CCH 603075232)
-    --     dice que BDLDI3 la CALCULA del DANE normalizado, sin catalogo, y
-    --     nuestro 24_ddl_catalogo_divipola_cabecera.sql:13 ya trae esa regla
-    --     (termina en 000 -> urbano);
-    --   * pero el legado de Novedades NO calcula: une por catalogo
-    --     (Novedad.sql:7671-7672), y un grep de URB/RUR en sus 406 KB da CERO.
-    -- De modo que calcularla seria DIVERGENCIA nuestra, no paridad, y pedir el
-    -- catalogo es pedir algo que no se puede unir. NO SE PIDE Y NO SE CALCULA.
-    -- (Hay un tercer camino anotado y no tomado: standardizedtipo = 'RURAL',
-    -- 10.997 filas en DEV, que es senal directa del origen. Misma objecion.)
-    CAST(NULL AS VARCHAR(30))                           AS zona,         -- NULL POR DISENO: ver la nota de arriba
+    -- zona: 2026-12-13 (SLCOPRBA-1450), DECISION DE NEGOCIO (Francisco):
+    -- se DERIVA de la forma de la direccion estandarizada (standardizedtipo),
+    -- RURAL -> 'RUR', VIA y MANZANA -> 'URB', el resto NULL. Codigos URB/RUR
+    -- del helper del host de HDC (Confluence CCH 603075232, sec. 3.5).
+    --
+    -- ES DIVERGENCIA ACEPTADA, NO PARIDAD: el legado une por catalogo
+    -- (Novedad.sql:7671-7672, :7683) y su llave cod_dw_zona_ubicacion no
+    -- existe en edf_views.
+    --
+    -- NO SE USA LA REGLA DEL DANE ('termina en 000' -> urbano), MEDIDO EN DEV:
+    -- de las 10.997 RURAL, el 92% salia urbano por DANE. cod_dw_ciudad cae a
+    -- citycode * 1000 o al catalogo de cabeceras cuando EDF no estandariza el
+    -- DANE (02_vistas_insumo_edf_views.sql, cod_dw_ciudad), y esas dos ramas
+    -- terminan en 000 POR CONSTRUCCION: la regla mediria como armamos el codigo.
+    -- Las VIA de centros poblados (39.016 en DEV) van URB: manda la forma.
+    --
+    -- SOLO DIRECCIONES: forma_direccion es NULL en los canales desde e4, por
+    -- el mismo motivo que latitud/longitud (zona agrupa en a9 de la agregada).
+    CAST(CASE WHEN e6.forma_direccion = 'RURAL'              THEN 'RUR'
+              WHEN e6.forma_direccion IN ('VIA', 'MANZANA')  THEN 'URB'
+         END AS VARCHAR(30))                            AS zona,
     -- 2026-10-21 (D-NOV-05): el centinela '' del legado, COALESCE(CIUDAD,'')
     -- y COALESCE(DEPARTAMENTO,'') (Novedad.sql:8354-8355). Con NULL la etapa 2
     -- no casaba con la agregacion por igualdad y dejaba los dos contadores en
