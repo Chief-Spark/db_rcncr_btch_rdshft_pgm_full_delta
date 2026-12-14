@@ -127,42 +127,37 @@ BEGIN
   -- Redshift PLANEA la rama: en PDN xpm_bestaccounts llega ENMASCARADO por el
   -- datashare y el FULL moria en stg_ord_personas_alcance con
   -- XX000: cross-cluster query of the masked relation "xpm_bestaccounts".
-  -- Ahora en FULL ni se toca la vista, y en DELTA un fallo de la fuente deja
-  -- un WARNING y el alcance sin esa rama (por_cuenta queda en 0), en vez de
-  -- tumbar el Ordenamiento.
+  -- Ahora en FULL ni se toca la vista. EN DELTA LA LOGICA NO CAMBIA: la rama
+  -- se evalua igual que antes y, si la fuente no responde, el DELTA falla
+  -- (no se traga el error: un alcance sin la rama CUENTA seria otro universo).
   --
   -- Mismas reglas que antes: el DISTINCT por persona se conserva con un
   -- anti-join contra el alcance (LEFT JOIN, no EXISTS correlacionado), y el
   -- origen CUENTA se registra para el censo.
   -- ------------------------------------------------------------
   IF COALESCE(p_modo, 'FULL') = 'DELTA' AND p_watermark IS NOT NULL THEN
-    BEGIN
-      CREATE TABLE bdm_tempo.stg_ord_alcance_cuenta
-      DISTSTYLE KEY
-      DISTKEY (id_buro_persona)
-      AS
-      SELECT DISTINCT c.id_buro_persona
-      FROM bdm_tempo.v_xpm_cuenta c
-      WHERE c.fecha_nov >= p_watermark;
+    CREATE TABLE bdm_tempo.stg_ord_alcance_cuenta
+    DISTSTYLE KEY
+    DISTKEY (id_buro_persona)
+    AS
+    SELECT DISTINCT c.id_buro_persona
+    FROM bdm_tempo.v_xpm_cuenta c
+    WHERE c.fecha_nov >= p_watermark;
 
-      INSERT INTO bdm_tempo.stg_ord_personas_alcance (id_buro_persona)
-      SELECT ac.id_buro_persona
-      FROM bdm_tempo.stg_ord_alcance_cuenta ac
-      LEFT JOIN bdm_tempo.stg_ord_personas_alcance alc
-             ON alc.id_buro_persona = ac.id_buro_persona
-      WHERE alc.id_buro_persona IS NULL;
+    INSERT INTO bdm_tempo.stg_ord_personas_alcance (id_buro_persona)
+    SELECT ac.id_buro_persona
+    FROM bdm_tempo.stg_ord_alcance_cuenta ac
+    LEFT JOIN bdm_tempo.stg_ord_personas_alcance alc
+           ON alc.id_buro_persona = ac.id_buro_persona
+    WHERE alc.id_buro_persona IS NULL;
 
-      INSERT INTO bdm_tempo.stg_ord_alcance_origen (id_buro_persona, origen)
-      SELECT ac.id_buro_persona, CAST('CUENTA' AS VARCHAR(20))
-      FROM bdm_tempo.stg_ord_alcance_cuenta ac;
+    INSERT INTO bdm_tempo.stg_ord_alcance_origen (id_buro_persona, origen)
+    SELECT ac.id_buro_persona, CAST('CUENTA' AS VARCHAR(20))
+    FROM bdm_tempo.stg_ord_alcance_cuenta ac;
 
-      DROP TABLE IF EXISTS bdm_tempo.stg_ord_alcance_cuenta;
+    DROP TABLE IF EXISTS bdm_tempo.stg_ord_alcance_cuenta;
 
-      ANALYZE bdm_tempo.stg_ord_personas_alcance;
-    EXCEPTION
-      WHEN OTHERS THEN
-        RAISE WARNING 'preparar_insumos: rama CUENTA del alcance omitida, la fuente de cuentas no responde: %', SQLERRM;
-    END;
+    ANALYZE bdm_tempo.stg_ord_personas_alcance;
   END IF;
 
   -- 1) RPU post-unificacion (sin join orden_prioridad - evita fan-out en staging)
