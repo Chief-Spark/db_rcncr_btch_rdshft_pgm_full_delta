@@ -29,9 +29,17 @@
 --   datashare, en bestpersonalinformation.mainisiccodeforproduct.
 --
 -- DIVERGENCIA 2. ACTIVIDAD_ECONOMICA y VERSION salen del catalogo
---   V_ACTIVIDAD_ECONO_CIIU (Novedad.sql:1352-1354), que NO se entrego: no
---   esta en los diez CSV de novedades_mapeo_y_catalogos.zip. Salen NULL y los
---   criterios NOV-AE-06 y NOV-AE-07 lo dejan por escrito en vez de callarlo.
+--   V_ACTIVIDAD_ECONO_CIIU (Novedad.sql:1352-1354). 2026-12-14: YA NO SON
+--   NULL. John Bueno lo entrego con Version_Codificacion_CIIU y vive en
+--   bdm_datos.catalogo_actividad_econo_ciiu (strct 29_ddl_...). El legado
+--   une por COD_DW_ACT_ECONO_CIIU, el surrogate del DWH, que no tenemos:
+--   unimos por el CODIGO DE FUENTE, y ese codigo NO es unico en el catalogo
+--   ni con la version (843 de 916 codigos repiten fila en su version mas
+--   alta, 131 con texto distinto: ortografia y cortes de la misma
+--   actividad). Se toma UNA fila por codigo: version mas alta y, si empata,
+--   Cod_DW mayor. Determinista; la divergencia es solo de TEXTO. Decision
+--   de Francisco, 2026-12-14. El catalogo trae el codigo a CUATRO digitos
+--   ('0114'): el de EDF se rellena con ceros si llega mas corto.
 --
 -- DIVERGENCIA 3, Y ES DE GRANO. El legado toma
 --   COALESCE(VPAE.FECHA_REPORTE, VPJC.Fecha_Matricula) (:1355), con grano por
@@ -58,8 +66,9 @@
 -- bdm_stage.ciiu_persona SIN DISTINCT (02b_vistas_insumo_mock.sql:245-250).
 -- Quitarlo haria que las dos vias contaran distinto ante una semilla
 -- repetida. Se porta.
---   Nota sobre el ORDER BY: version y fecha_matricula son NULL en nuestra via,
---   asi que el desempate efectivo es por fecha_reporte. NULLS LAST explicito,
+--   Nota sobre el ORDER BY: la version es UNA por codigo (el join al
+--   catalogo ya la reduce) y fecha_matricula es NULL en nuestra via, asi que
+--   el desempate efectivo dentro de (CIIU, persona) es por fecha_reporte. NULLS LAST explicito,
 --   porque Redshift pone NULLS FIRST en DESC y Teradata hace lo contrario.
 
 CREATE OR REPLACE PROCEDURE bdm_datos.sp_novedades_actividad_economica_edf(
@@ -147,8 +156,9 @@ BEGIN
       CAST(hti.descripcion AS VARCHAR(30))         AS tipo_identificacion,
       p.cod_pin_persona                            AS numero_identificacion,
       CAST(c.cod_act_econo_ciiu_fte AS VARCHAR(20)) AS ciiu,
-      CAST(NULL AS VARCHAR(500))                   AS actividad_economica,  -- BLOQUEADA: falta V_ACTIVIDAD_ECONO_CIIU
-      CAST(NULL AS INTEGER)                        AS version,              -- BLOQUEADA: falta V_ACTIVIDAD_ECONO_CIIU
+      -- 2026-12-14 (NOV-AE-06): YA NO SON NULL. Ver DIVERGENCIA 2.
+      CAST(cat.desc_act_econo_ciiu AS VARCHAR(500)) AS actividad_economica,
+      cat.version_codificacion_ciiu                AS version,
       p.fecha_reporte,
       c.id_buro_persona                            AS info_basica_id,
       CAST(CASE WHEN p_modo = 'FULL'          THEN 'I'
@@ -163,6 +173,24 @@ BEGIN
     -- catalogo sale NULL y no pierde la actividad.
     LEFT JOIN bdm_datos.catalogo_hom_tipo_ident hti
            ON hti.valor_fuente = CAST(p.cod_tipo_ident_fte AS VARCHAR(20))
+    -- El catalogo CIIU, ya reducido a UNA fila por codigo (DIVERGENCIA 2).
+    -- LEFT JOIN: un codigo fuera del catalogo conserva su fila con
+    -- descripcion y version NULL. La subconsulta NO esta correlacionada.
+    LEFT JOIN (
+      SELECT cod_act_econo_ciiu_fte, desc_act_econo_ciiu, version_codificacion_ciiu
+      FROM (
+        SELECT k.cod_act_econo_ciiu_fte, k.desc_act_econo_ciiu, k.version_codificacion_ciiu,
+               ROW_NUMBER() OVER (PARTITION BY k.cod_act_econo_ciiu_fte
+                                  ORDER BY k.version_codificacion_ciiu DESC NULLS LAST,
+                                           k.cod_dw_act_econo_ciiu DESC NULLS LAST) AS rk
+        FROM bdm_datos.catalogo_actividad_econo_ciiu k
+      ) kk
+      WHERE kk.rk = 1
+    ) cat
+           ON cat.cod_act_econo_ciiu_fte =
+              CASE WHEN LEN(TRIM(c.cod_act_econo_ciiu_fte)) < 4
+                   THEN LPAD(TRIM(c.cod_act_econo_ciiu_fte), 4, '0')
+                   ELSE TRIM(c.cod_act_econo_ciiu_fte) END
     -- El filtro del legado, literal (:1377). Nuestra vista ya lo garantiza con
     -- su propio WHERE, y se repite porque el mock no lo lleva.
     WHERE c.cod_act_econo_ciiu_fte IS NOT NULL

@@ -92,8 +92,9 @@ BEGIN
       CAST(hti.descripcion AS VARCHAR(30))         AS tipo_identificacion,
       p.cod_pin_persona                            AS numero_identificacion,
       CAST(c.cod_act_econo_ciiu_fte AS VARCHAR(20)) AS ciiu,
-      CAST(NULL AS VARCHAR(500))                   AS actividad_economica,  -- BLOQUEADA: falta V_ACTIVIDAD_ECONO_CIIU
-      CAST(NULL AS INTEGER)                        AS version,              -- BLOQUEADA: falta V_ACTIVIDAD_ECONO_CIIU
+      -- 2026-12-14 (NOV-AE-06): YA NO SON NULL. Ver DIVERGENCIA 2.
+      CAST(cat.desc_act_econo_ciiu AS VARCHAR(500)) AS actividad_economica,
+      cat.version_codificacion_ciiu                AS version,
       p.fecha_reporte,
       c.id_buro_persona                            AS info_basica_id,
       CAST(CASE WHEN p_modo = 'FULL'          THEN 'I'
@@ -108,6 +109,24 @@ BEGIN
     -- catalogo sale NULL y no pierde la actividad.
     LEFT JOIN bdm_datos.catalogo_hom_tipo_ident hti
            ON hti.valor_fuente = CAST(p.cod_tipo_ident_fte AS VARCHAR(20))
+    -- El catalogo CIIU, ya reducido a UNA fila por codigo (DIVERGENCIA 2).
+    -- LEFT JOIN: un codigo fuera del catalogo conserva su fila con
+    -- descripcion y version NULL. La subconsulta NO esta correlacionada.
+    LEFT JOIN (
+      SELECT cod_act_econo_ciiu_fte, desc_act_econo_ciiu, version_codificacion_ciiu
+      FROM (
+        SELECT k.cod_act_econo_ciiu_fte, k.desc_act_econo_ciiu, k.version_codificacion_ciiu,
+               ROW_NUMBER() OVER (PARTITION BY k.cod_act_econo_ciiu_fte
+                                  ORDER BY k.version_codificacion_ciiu DESC NULLS LAST,
+                                           k.cod_dw_act_econo_ciiu DESC NULLS LAST) AS rk
+        FROM bdm_datos.catalogo_actividad_econo_ciiu k
+      ) kk
+      WHERE kk.rk = 1
+    ) cat
+           ON cat.cod_act_econo_ciiu_fte =
+              CASE WHEN LEN(TRIM(c.cod_act_econo_ciiu_fte)) < 4
+                   THEN LPAD(TRIM(c.cod_act_econo_ciiu_fte), 4, '0')
+                   ELSE TRIM(c.cod_act_econo_ciiu_fte) END
     -- El filtro del legado, literal (:1377). Nuestra vista ya lo garantiza con
     -- su propio WHERE, y se repite porque el mock no lo lleva.
     WHERE c.cod_act_econo_ciiu_fte IS NOT NULL
