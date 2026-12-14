@@ -66,12 +66,23 @@ CREATE OR REPLACE PROCEDURE bdm_datos.sp_ordenamiento_cuentas_mock(
 NONATOMIC
 LANGUAGE plpgsql
 AS $$
+DECLARE
+  v_sp VARCHAR(64) := 'sp_ordenamiento_cuentas_mock';
 BEGIN
 
   DROP TABLE IF EXISTS bdm_tempo.stg_ord_cta_vector;
   DROP TABLE IF EXISTS bdm_tempo.stg_ord_cta_hash;
   DROP TABLE IF EXISTS bdm_tempo.stg_ord_cta_base;
 
+  -- ------------------------------------------------------------
+  -- 2026-12-14, PDN: xpm_bestaccounts llega ENMASCARADO por el datashare
+  -- (XX000: cross-cluster query of the masked relation "xpm_bestaccounts" is
+  -- not supported). Ningun scoring lee lo que deja esta Fase -- su unica
+  -- salida es cuenta_atributo_hash, que no tiene lector --, de modo que un
+  -- fallo aqui NO puede tumbar el Ordenamiento: se registra como WARNING y la
+  -- corrida sigue. Donde la relacion responde (DEV, QA, mock) no cambia nada.
+  -- ------------------------------------------------------------
+  BEGIN
   -- Paso 1. Las cuentas del universo de la Fase 1 (F2-01), con sus banderas
   -- de comportamiento activo y pasivo dentro de la ventana de 12 meses
   -- (F2-02, F2-03, F2-04). El INNER JOIN contra el alcance ES F2-01.
@@ -287,6 +298,11 @@ BEGIN
            AND b.cod_dw_cta      = a.cod_dw_cta
            AND b.cod_dw_hash     = a.cod_hash
    WHERE b.cod_dw_cta IS NULL;
+
+  EXCEPTION
+    WHEN OTHERS THEN
+      RAISE WARNING '%: Fase 2 (cuentas) omitida, la fuente de cuentas no responde: %', v_sp, SQLERRM;
+  END;
 
 END;
 $$;

@@ -35,6 +35,7 @@ BEGIN
   DROP TABLE IF EXISTS bdm_tempo.stg_rpu_post_unificacion;
   DROP TABLE IF EXISTS bdm_tempo.stg_ord_personas_alcance;
   DROP TABLE IF EXISTS bdm_tempo.stg_ord_alcance_origen;
+  DROP TABLE IF EXISTS bdm_tempo.stg_ord_alcance_cuenta;
 
   -- Universo de personas a (re)ordenar.
   -- FULL: todas las personas con RPU en el datashare.
@@ -70,14 +71,6 @@ BEGIN
          OR (p_watermark IS NOT NULL AND u.fecha_unificacion >= p_watermark)
          OR (p_watermark IS NOT NULL AND u.fecha_modificacion >= p_watermark)
           )
-    UNION
-    -- SLCOPRBA-1355: la tercera rama, el modelo BTT. Ver la nota extensa en
-    -- stg_ord_alcance_origen, mas abajo.
-    SELECT c.id_buro_persona
-    FROM bdm_tempo.v_mock_cuenta c
-    WHERE COALESCE(p_modo, 'FULL') = 'DELTA'
-      AND p_watermark IS NOT NULL
-      AND c.fecha_nov >= p_watermark
   ) x;
 
   ANALYZE bdm_tempo.stg_ord_personas_alcance;
@@ -123,26 +116,54 @@ BEGIN
        OR (p_watermark IS NOT NULL AND u.fecha_unificacion >= p_watermark)
        OR (p_watermark IS NOT NULL AND u.fecha_modificacion >= p_watermark)
         )
-  UNION ALL
-  -- SLCOPRBA-1355 -- LA TERCERA RAMA: el modelo BTT.
-  --
-  -- PRO_ORD_MATERIALIZA_BTT existe justamente para esto: meter al universo a
-  -- la persona a la que le cambio una CUENTA, no una direccion. Nuestro
-  -- alcance no la tenia, y por eso F1-01 salia BLOQUEADO citando que no habia
-  -- tabla de cuentas contra la que mirar. Con el contrato de la Fase 2 ya
-  -- existe, y el censo llena por_cuenta en vez de dejarlo en NULL.
-  --
-  -- EN FULL NO SE EVALUA, igual que la de unificacion: entra el universo
-  -- entero por la rama de ubicacion.
-  SELECT c.id_buro_persona,
-         CAST('CUENTA' AS VARCHAR(20))
-  FROM bdm_tempo.v_mock_cuenta c
-  WHERE COALESCE(p_modo, 'FULL') = 'DELTA'
-    AND p_watermark IS NOT NULL
-    AND c.fecha_nov >= p_watermark
   ;
 
   ANALYZE bdm_tempo.stg_ord_alcance_origen;
+
+  -- ------------------------------------------------------------
+  -- LA TERCERA RAMA (BTT, la persona a la que le cambio una CUENTA) VA APARTE
+  -- Y SOLO EN DELTA (2026-12-14). Antes era un UNION dentro de las dos
+  -- sentencias de arriba con el predicado p_modo = 'DELTA', y aun en FULL
+  -- Redshift PLANEA la rama: en PDN xpm_bestaccounts llega ENMASCARADO por el
+  -- datashare y el FULL moria en stg_ord_personas_alcance con
+  -- XX000: cross-cluster query of the masked relation "xpm_bestaccounts".
+  -- Ahora en FULL ni se toca la vista, y en DELTA un fallo de la fuente deja
+  -- un WARNING y el alcance sin esa rama (por_cuenta queda en 0), en vez de
+  -- tumbar el Ordenamiento.
+  --
+  -- Mismas reglas que antes: el DISTINCT por persona se conserva con un
+  -- anti-join contra el alcance (LEFT JOIN, no EXISTS correlacionado), y el
+  -- origen CUENTA se registra para el censo.
+  -- ------------------------------------------------------------
+  IF COALESCE(p_modo, 'FULL') = 'DELTA' AND p_watermark IS NOT NULL THEN
+    BEGIN
+      CREATE TABLE bdm_tempo.stg_ord_alcance_cuenta
+      DISTSTYLE KEY
+      DISTKEY (id_buro_persona)
+      AS
+      SELECT DISTINCT c.id_buro_persona
+      FROM bdm_tempo.v_mock_cuenta c
+      WHERE c.fecha_nov >= p_watermark;
+
+      INSERT INTO bdm_tempo.stg_ord_personas_alcance (id_buro_persona)
+      SELECT ac.id_buro_persona
+      FROM bdm_tempo.stg_ord_alcance_cuenta ac
+      LEFT JOIN bdm_tempo.stg_ord_personas_alcance alc
+             ON alc.id_buro_persona = ac.id_buro_persona
+      WHERE alc.id_buro_persona IS NULL;
+
+      INSERT INTO bdm_tempo.stg_ord_alcance_origen (id_buro_persona, origen)
+      SELECT ac.id_buro_persona, CAST('CUENTA' AS VARCHAR(20))
+      FROM bdm_tempo.stg_ord_alcance_cuenta ac;
+
+      DROP TABLE IF EXISTS bdm_tempo.stg_ord_alcance_cuenta;
+
+      ANALYZE bdm_tempo.stg_ord_personas_alcance;
+    EXCEPTION
+      WHEN OTHERS THEN
+        RAISE WARNING 'preparar_insumos: rama CUENTA del alcance omitida, la fuente de cuentas no responde: %', SQLERRM;
+    END;
+  END IF;
 
   -- 1) RPU post-unificacion (sin join orden_prioridad -- evita fan-out en staging)
   CREATE TABLE bdm_tempo.stg_rpu_post_unificacion
