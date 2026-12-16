@@ -540,7 +540,7 @@ BEGIN
   -- escribir NULL seria coste sin informacion. Lo que falta, nombrado:
   --   V_TELEFONO_FIJO          -> indicativo      (NOV-UB-19)
   --   V_TIPO_CORREO            -> tipo_cuenta     (NOV-UB-20)
-  --   V_Hom_TipoUbic_Dir_Linea -> tipo            (NOV-UB-16)
+  --   V_Hom_TipoUbic_Dir_Linea -> tipo            (NOV-UB-16, LLEGO 2026-12-16: se une abajo)
   --   V_Hom_Zona_Linea         -> zona            (NOV-UB-17)
   --   V_Hom_Tip_Ident_Linea    -> tipo_identif.   (NOV-UB-18)
   --
@@ -634,12 +634,16 @@ BEGIN
     CAST(CASE WHEN e6.descripcion_tipo_ubicacion = 'Geografica'
               THEN e6.dato ELSE e6.texto_ubicacion END AS VARCHAR(201))  AS dato,
     e6.estrato,
-    -- 2026-12-13: tipo ES LO UNICO QUE SIGUE ESPERANDO UN CATALOGO, y es el
-    -- unico de los nueve que un volcado CSV resuelve de verdad: el legado une
-    -- V_Hom_TipoUbic_Dir_Linea por Descripcion_Tipo_Ubicacion_Dir
-    -- (Novedad.sql:8279), que es TEXTO y ya lo tenemos en
-    -- descripcion_tipo_ubicacion_dir. Es decir, llega el CSV y se cablea.
-    CAST(NULL AS VARCHAR(30))                           AS tipo,         -- BLOQUEADA: falta V_Hom_TipoUbic_Dir_Linea (unico que basta un volcado)
+    -- 2026-12-16 (NOV-UB-16): YA NO ES NULL. Llego el CSV de
+    -- V_Hom_TipoUbic_Dir_Linea (bdm_datos.catalogo_hom_tipoubic_dir) y se
+    -- cablea como el legado: LEFT JOIN por la descripcion del tipo de
+    -- direccion (Novedad.sql:8279) y vacio para Celular y Mail
+    -- (Novedad.sql:8274). JUD y DIR no tienen fila y salen NULL, igual que
+    -- en el legado. Las filas de Telefono toman el tipo de la direccion que
+    -- heredan (tanda B3): el legado tambien las homologa.
+    CAST(CASE WHEN e6.descripcion_tipo_ubicacion IN ('Celular', 'Mail') THEN ''
+              ELSE htu.descripcion
+         END AS VARCHAR(30))                            AS tipo,
     -- zona: 2026-12-13 (SLCOPRBA-1450), DECISION DE NEGOCIO (Francisco):
     -- se DERIVA de la forma de la direccion estandarizada (standardizedtipo),
     -- RURAL -> 'RUR', VIA y MANZANA -> 'URB', el resto NULL. Codigos URB/RUR
@@ -751,6 +755,10 @@ BEGIN
   -- catalogo sale NULL y NO pierde la ubicacion, que es lo que hace el legado.
   LEFT JOIN bdm_datos.catalogo_hom_tipo_ident hti
          ON hti.valor_fuente = CAST(e6.cod_tipo_ident_fte AS VARCHAR(20))
+  -- El catalogo del tipo de ubicacion de direccion (NOV-UB-16). LEFT JOIN:
+  -- un tipo sin fila (JUD, DIR) sale NULL y no pierde la ubicacion.
+  LEFT JOIN bdm_datos.catalogo_hom_tipoubic_dir htu
+         ON htu.valor_fuente = e6.descripcion_tipo_ubicacion_dir
   LEFT JOIN bdm_tempo.stg_nov_flag_op_ubica f
          ON f.cod_dw_persona_ubic = e6.cod_dw_persona_ubic_dir
   -- La etiqueta I/A por la llave propia: ver la nota del flag_op.

@@ -10,7 +10,7 @@
 --   NOV-UB-01..NOV-UB-15 menos NOV-UB-05  -> CONSULTA
 --   NOV-UB-05                             -> SIN_DATO (la gestion de registro
 --                                            no esta modelada en el mock)
---   NOV-UB-16..NOV-UB-22                  -> BLOQUEADO (catalogo o contrato
+--   NOV-UB-17, NOV-UB-19..NOV-UB-22       -> BLOQUEADO (catalogo o contrato
 --                                            GEO que no se entrego)
 --   NOV-CAT-01, unico dominio sin portar  -> NO_IMPLEMENTADO
 --   NOV-INB / CON / PIN / MOV -01         -> CONSULTA desde el 2026-10-22:
@@ -689,6 +689,31 @@ BEGIN
          GETDATE(), CURRENT_USER
   FROM bdm_tempo.stg_cert_nov_base z;
 
+  -- ---------- NOV-UB-16: el tipo de ubicacion de direccion homologado ----------
+  -- 2026-12-16: llego V_Hom_TipoUbic_Dir_Linea (catalogo_hom_tipoubic_dir).
+  -- Legado: Novedad.sql:8274 (vacio para Celular y Mail) y :8279 (LEFT JOIN
+  -- por la descripcion del tipo de direccion). FAILED si un CEL o EMAIL trae
+  -- tipo no vacio o si sale un valor fuera del catalogo; SIN_DATO si ninguna
+  -- fila homologa (el mock no sembraria tipos RES/LAB/CRR/CCL).
+  INSERT INTO bdm_datos.cert_resultado_nov
+    (lote, modo, criterio, estado, detalle, fecha_hora, usuario_bd)
+  SELECT p_lote, p_fase, 'NOV-UB-16',
+         CASE WHEN COUNT(*) = 0 THEN 'SIN_DATO'
+              WHEN COALESCE(SUM(CASE WHEN z.clase IN ('CEL','EMAIL')
+                                      AND COALESCE(z.tipo, '') <> '' THEN 1 ELSE 0 END), 0) > 0 THEN 'FAILED'
+              WHEN COALESCE(SUM(CASE WHEN z.tipo NOT IN ('', 'R', 'L', 'C', 'CO') THEN 1 ELSE 0 END), 0) > 0 THEN 'FAILED'
+              WHEN COALESCE(SUM(CASE WHEN z.tipo IN ('R', 'L', 'C', 'CO') THEN 1 ELSE 0 END), 0) = 0 THEN 'SIN_DATO'
+              ELSE 'PASSED' END,
+         'filas=' || CAST(COUNT(*) AS VARCHAR)
+           || ', homologadas=' || CAST(COALESCE(SUM(CASE WHEN z.tipo IN ('R', 'L', 'C', 'CO') THEN 1 ELSE 0 END), 0) AS VARCHAR)
+           || ', CEL/EMAIL con tipo no vacio=' || CAST(COALESCE(SUM(CASE WHEN z.clase IN ('CEL','EMAIL')
+                                      AND COALESCE(z.tipo, '') <> '' THEN 1 ELSE 0 END), 0) AS VARCHAR)
+           || ', fuera de catalogo=' || CAST(COALESCE(SUM(CASE WHEN z.tipo NOT IN ('', 'R', 'L', 'C', 'CO') THEN 1 ELSE 0 END), 0) AS VARCHAR)
+           || ', NULL=' || CAST(COALESCE(SUM(CASE WHEN z.tipo IS NULL THEN 1 ELSE 0 END), 0) AS VARCHAR)
+           || '. Novedad.sql:8274 y 8279: LEFT JOIN, JUD y DIR sin fila salen NULL',
+         GETDATE(), CURRENT_USER
+  FROM bdm_tempo.stg_cert_nov_base z;
+
   -- ------------------------------------------------------------
   -- DOMINIO UBICACION AGREGADA (NOV-AG-01..08)
   --
@@ -760,9 +785,10 @@ BEGIN
     (lote, modo, criterio, estado, detalle, fecha_hora, usuario_bd)
   SELECT p_lote, p_fase, c.criterio, 'BLOQUEADO', c.detalle, GETDATE(), CURRENT_USER
   FROM (
-    SELECT CAST('NOV-UB-16' AS VARCHAR(12)) AS criterio,
-           CAST('falta el catalogo V_Hom_TipoUbic_Dir_Linea: la columna TIPO sale NULL' AS VARCHAR(1024)) AS detalle UNION ALL
-    SELECT 'NOV-UB-17', 'faltan V_ZONA_UBICACION y V_Hom_Zona_Linea: la columna ZONA sale NULL' UNION ALL
+    -- NOV-UB-16 SALIO DE AQUI (2026-12-16): llego V_Hom_TipoUbic_Dir_Linea y
+    -- la columna TIPO se puebla. Se afirma por consulta mas arriba.
+    SELECT CAST('NOV-UB-17' AS VARCHAR(12)) AS criterio,
+           CAST('faltan V_ZONA_UBICACION y V_Hom_Zona_Linea: la columna ZONA sale NULL' AS VARCHAR(1024)) AS detalle UNION ALL
     -- NOV-UB-18 SALIO DE AQUI (2026-10-21): el catalogo llego y la columna ya
     -- se puebla. Se afirma por consulta mas abajo.
     SELECT 'NOV-UB-19', 'falta V_TELEFONO_FIJO: la columna INDICATIVO sale NULL' UNION ALL
