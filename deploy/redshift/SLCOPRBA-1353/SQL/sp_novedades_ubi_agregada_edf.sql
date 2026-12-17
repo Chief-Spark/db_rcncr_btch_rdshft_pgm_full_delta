@@ -440,6 +440,12 @@ BEGIN
          CAST(LISTAGG(CAST(z.id AS VARCHAR(100)), ',')
               WITHIN GROUP (ORDER BY z.id) AS VARCHAR(1000)) AS id
   FROM (
+  SELECT z0.*,
+         ROW_NUMBER() OVER (PARTITION BY z0.tipo_identificacion, z0.numero_identificacion,
+                                         z0.info_basica, z0.ubicacion_dato, z0.codigo_dane,
+                                         z0.ciudad, z0.departamento
+                            ORDER BY z0.id) AS rn_id
+  FROM (
     SELECT e9.tipo_identificacion,
            e9.numero_identificacion,
            e9.info_basica,
@@ -452,7 +458,16 @@ BEGIN
     GROUP BY e9.tipo_identificacion, e9.numero_identificacion, e9.info_basica,
              e9.dato, e9.codigo_dane, e9.ciudad, e9.departamento,
              e9.cod_dw_ubic
+  ) z0
   ) z
+  -- PDN 2026-12-16 (query 3667137): XX000 "Result size exceeds LISTAGG
+  -- limit" (65535 bytes). El LISTAGG arma la cadena ENTERA antes del CAST, y
+  -- en PDN hay grupos (un mismo dato colgado de miles de ubicaciones: NIT con
+  -- sedes) cuya lista pasa de 64 KB. Se recorta ANTES a los 600 primeros id
+  -- en el mismo orden: el CAST a 1000 se queda igual con el mismo prefijo
+  -- (600 id ocupan al menos 1.199 caracteres) y 600 x 21 = 12.600 bytes
+  -- nunca llegan al limite. Mismo resultado que el legado, sin el desborde.
+  WHERE z.rn_id <= 600
   GROUP BY z.tipo_identificacion, z.numero_identificacion, z.info_basica,
            z.ubicacion_dato, z.codigo_dane, z.ciudad, z.departamento;
 
