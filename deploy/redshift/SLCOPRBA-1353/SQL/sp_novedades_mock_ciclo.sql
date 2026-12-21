@@ -48,6 +48,7 @@ DECLARE
     v_ubic_pi     BIGINT;
     v_entrada_mv  BIGINT;
     v_personas_mv BIGINT;
+    v_novedad     BIGINT;
 BEGIN
     -- SLCOPRBA-1398: el slot 4 trae el MNEMOTECNICO, no el modo.
     v_modo  := bdm_datos.fw_resolver_param('MODO', in_nemotecnico);
@@ -77,6 +78,32 @@ BEGIN
     -- modo que llamarlo aqui tambien es gratis; la nota larga esta en
     -- 16_sp_unificacion_ciclo.sql.
     CALL bdm_datos.sp_preparar_base_contacto_mock(v_lote);
+
+    -- GUARDA "SIN NOVEDAD" (SLCOPRBA-1450, 2026-12-21). Hermana de las de
+    -- Unificacion y Ordenamiento. En DELTA, si ninguna relacion ni ningun
+    -- reporte trae fecha POSTERIOR al watermark y la Unificacion de este lote
+    -- no toco nada, no hay nada que reconstruir: la corrida se cierra
+    -- 'completado', con el watermark sin mover y una etapa 'sin_novedad'.
+    -- Estricto (>) a proposito: lo fechado EN el watermark ya entro en la
+    -- corrida que lo fijo. El FULL periodico cubre lo que un DELTA no ve.
+    IF v_modo = 'DELTA' THEN
+        SELECT COUNT(*) INTO v_novedad
+          FROM ( SELECT 1 AS x FROM bdm_tempo.v_mock_relacion_persona_ubicacion rpu
+                  WHERE rpu.fecha_relacion_persona_ubicaci > v_watermark
+                 UNION ALL
+                 SELECT 1 FROM bdm_tempo.v_mock_reporte_relacion_persona_ubica r
+                  WHERE r.fecha_reporte > v_watermark
+                 UNION ALL
+                 SELECT 1 FROM bdm_datos.unificacion_direccion_mock u
+                  WHERE u.lote = v_lote OR u.lote_actualizacion = v_lote ) n;
+        IF v_novedad = 0 THEN
+            RAISE INFO 'sp_novedades_mock_ciclo: DELTA sin novedad (nada posterior a %); no se reconstruye', v_watermark;
+            CALL bdm_datos.nov_control_mock_etapa_marcar(v_corrida_id, v_lote, 'sin_novedad',
+                                    'completado', 0, 0, 0, 0, 0);
+            CALL bdm_datos.nov_control_mock_cerrar(v_corrida_id, 'completado', v_watermark, 0, 0, 0);
+            RETURN;
+        END IF;
+    END IF;
 
     -- ---------- dominio UBICACION ----------
     CALL bdm_datos.nov_control_mock_etapa_marcar(v_corrida_id, v_lote, 'ubicacion',

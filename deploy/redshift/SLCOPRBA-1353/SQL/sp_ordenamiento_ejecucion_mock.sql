@@ -62,6 +62,8 @@ NONATOMIC
 LANGUAGE plpgsql
 AS $$
 DECLARE
+    v_novedad       BIGINT;
+    v_sin_novedad   BOOLEAN := FALSE;
     v_modo          VARCHAR(64);
     v_modo_efectivo VARCHAR(64);
     v_bootstrap     BOOLEAN := FALSE;
@@ -152,6 +154,37 @@ BEGIN
            filas_entrada = v_personas, filas_salida = v_contactos
      WHERE corrida_id = v_corrida AND etapa = 'preparar';
 
+    -- GUARDA "SIN NOVEDAD" (SLCOPRBA-1450, 2026-12-21). Hermana de la de
+    -- 16_sp_unificacion_ciclo.sql. El alcance del DELTA trae lo fechado EN el
+    -- watermark (predicado inclusivo) y, por la rama de unificacion, todo lo
+    -- unificado con fecha_unificacion >= watermark: en PDN eso reentra en cada
+    -- corrida sin que nada haya cambiado. Hay novedad solo si (a) alguna
+    -- relacion trae fecha POSTERIOR al watermark, (b) la Unificacion de ESTE
+    -- lote creo o retoco una pareja, o (c) cambio el hash de una cuenta. Si no,
+    -- se saltan cuentas, ubicaciones, scoring y consolidacion; el cleanup y el
+    -- censo corren igual, y el watermark no se mueve.
+    v_sin_novedad := FALSE;
+    IF v_modo_efectivo = 'DELTA' THEN
+        SELECT COUNT(*) INTO v_novedad
+          FROM ( SELECT 1 AS x FROM bdm_tempo.v_mock_relacion_persona_ubicacion rpu
+                  WHERE rpu.fecha_relacion_persona_ubicaci > v_wm_anterior
+                 UNION ALL
+                 SELECT 1 FROM bdm_datos.unificacion_direccion_mock u
+                  WHERE u.lote = v_lote OR u.lote_actualizacion = v_lote
+                 UNION ALL
+                 SELECT 1 FROM bdm_tempo.stg_ord_alcance_origen o
+                  WHERE o.origen = 'CUENTA' ) n;
+        IF v_novedad = 0 THEN
+            v_sin_novedad := TRUE;
+            RAISE INFO 'ORDENAMIENTO: DELTA sin novedad (nada posterior a %, sin unificacion del lote, sin cambio de cuenta); no se puntua', v_wm_anterior;
+            INSERT INTO bdm_stage.mock_ord_control_etapa
+                (corrida_id, lote, etapa, estado, fecha_hora_inicio, fecha_hora_fin, usuario_bd)
+            VALUES (v_corrida, v_lote, 'sin_novedad', 'completado', GETDATE(), GETDATE(), CURRENT_USER);
+        END IF;
+    END IF;
+
+    IF NOT v_sin_novedad THEN
+
     -- ---- cuentas (Fase 2) --------------------------------------------------
     -- Va ANTES de ubicaciones: el Portafolio es insumo del vector de
     -- direcciones, que es el orden del legado.
@@ -238,6 +271,8 @@ BEGIN
      WHERE corrida_id = v_corrida AND etapa = 'consolidacion';
 
     -- ---- cleanup -----------------------------------------------------------
+    END IF;  -- IF NOT v_sin_novedad
+
     v_etapa_actual := 'cleanup';
     INSERT INTO bdm_stage.mock_ord_control_etapa
         (corrida_id, lote, etapa, estado, fecha_hora_inicio, usuario_bd)
@@ -271,7 +306,8 @@ BEGIN
         stg_residuales, fecha_hora, usuario_bd
     )
     SELECT v_corrida, v_lote, v_modo_efectivo, v_wm_anterior,
-           CASE WHEN v_bootstrap THEN 'BOOTSTRAP' ELSE 'CONTROL' END,
+           CASE WHEN v_sin_novedad THEN 'SIN_NOVEDAD'
+                    WHEN v_bootstrap THEN 'BOOTSTRAP' ELSE 'CONTROL' END,
            alc.filas, alc.personas, org.por_ubic, org.por_unif,
            -- SLCOPRBA-1355: por_cuenta ya NO es NULL. La tercera rama del
            -- alcance existe desde que la Fase 2 trajo el contrato de cuenta,

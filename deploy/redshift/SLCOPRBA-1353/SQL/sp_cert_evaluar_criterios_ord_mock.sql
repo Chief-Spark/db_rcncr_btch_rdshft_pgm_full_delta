@@ -707,6 +707,11 @@ BEGIN
          CASE WHEN c.filas = 0                  THEN 'SIN_DATO'
               WHEN p_fase IN ('FULL', 'FULL2')  THEN 'SIN_DATO'
               WHEN c.por_cuenta IS NULL         THEN 'BLOQUEADO'
+              -- 2026-12-21: la rama entra por CAMBIO DE HASH. En DELTA1 ninguna
+              -- cuenta cambio, asi que lo correcto es CERO; en DELTA2 el paso
+              -- 3c del e2e cambia el saldo de 200 personas del ARQ 99.
+              WHEN p_fase = 'DELTA1' AND c.por_cuenta = 0 THEN 'PASSED'
+              WHEN p_fase = 'DELTA1'            THEN 'FAILED'
               WHEN c.por_cuenta > 0             THEN 'PASSED'
               ELSE 'FAILED' END,
          CASE WHEN c.filas = 0
@@ -837,8 +842,8 @@ BEGIN
     (lote, modo, criterio, estado, detalle, fecha_hora, usuario_bd)
   SELECT p_lote, p_fase, 'F1-07',
          CASE WHEN c.filas = 0                                        THEN 'SIN_DATO'
-              WHEN c.origen NOT IN ('BOOTSTRAP', 'CONTROL')           THEN 'FAILED'
-              WHEN c.origen = 'CONTROL' AND c.wm IS NULL              THEN 'FAILED'
+              WHEN c.origen NOT IN ('BOOTSTRAP', 'CONTROL', 'SIN_NOVEDAD') THEN 'FAILED'
+              WHEN c.origen IN ('CONTROL', 'SIN_NOVEDAD') AND c.wm IS NULL THEN 'FAILED'
               ELSE 'PASSED' END,
          'origen del watermark=' || COALESCE(c.origen, 'sin dato')
            || ', valor usado=' || COALESCE(CAST(c.wm AS VARCHAR), 'NULL')
@@ -1059,18 +1064,21 @@ BEGIN
   -- F2-09. Inicio y fin de la fase en el log. La etapa es 'cuentas'.
   INSERT INTO bdm_datos.cert_resultado_ord
     (lote, modo, criterio, estado, detalle, fecha_hora, usuario_bd)
+  -- SLCOPRBA-1450: con la guarda sin novedad la etapa no corre: NO_APLICA.
   SELECT p_lote, p_fase, 'F2-09',
-         CASE WHEN COALESCE(e.n, 0) = 0        THEN 'FAILED'
+         CASE WHEN COALESCE(e.n, 0) = 0 AND e.sin_nov > 0 THEN 'NO_APLICA'
+              WHEN COALESCE(e.n, 0) = 0        THEN 'FAILED'
               WHEN COALESCE(e.sin_fin, 0) > 0  THEN 'FAILED'
               ELSE 'PASSED' END,
          'etapa cuentas registrada=' || CAST(COALESCE(e.n, 0) AS VARCHAR)
            || ' vez(ces), sin fecha_hora_fin=' || CAST(COALESCE(e.sin_fin, 0) AS VARCHAR)
            || ' (esperado al menos 1 y 0)',
          GETDATE(), CURRENT_USER
-  FROM ( SELECT COUNT(*) AS n,
-                SUM(CASE WHEN fecha_hora_fin IS NULL THEN 1 ELSE 0 END) AS sin_fin
+  FROM ( SELECT SUM(CASE WHEN etapa = 'cuentas' THEN 1 ELSE 0 END) AS n,
+                SUM(CASE WHEN etapa = 'cuentas' AND fecha_hora_fin IS NULL THEN 1 ELSE 0 END) AS sin_fin,
+                SUM(CASE WHEN etapa = 'sin_novedad' THEN 1 ELSE 0 END) AS sin_nov
            FROM bdm_stage.mock_ord_control_etapa
-          WHERE lote = p_lote AND etapa = 'cuentas' ) e;
+          WHERE lote = p_lote AND etapa IN ('cuentas', 'sin_novedad') ) e;
 
   -- F2-10. Tres fechas de insumo por Persona-Cuenta-Suscriptor para el
   -- calculo de meses de reporte. El legado las materializa como
@@ -1296,18 +1304,21 @@ BEGIN
   -- F3-08. Inicio y fin de la fase en el log. La etapa es 'ubicaciones'.
   INSERT INTO bdm_datos.cert_resultado_ord
     (lote, modo, criterio, estado, detalle, fecha_hora, usuario_bd)
+  -- SLCOPRBA-1450: con la guarda sin novedad la etapa no corre: NO_APLICA.
   SELECT p_lote, p_fase, 'F3-08',
-         CASE WHEN COALESCE(e.n, 0) = 0        THEN 'FAILED'
+         CASE WHEN COALESCE(e.n, 0) = 0 AND e.sin_nov > 0 THEN 'NO_APLICA'
+              WHEN COALESCE(e.n, 0) = 0        THEN 'FAILED'
               WHEN COALESCE(e.sin_fin, 0) > 0  THEN 'FAILED'
               ELSE 'PASSED' END,
          'etapa ubicaciones registrada=' || CAST(COALESCE(e.n, 0) AS VARCHAR)
            || ' vez(ces), sin fecha_hora_fin=' || CAST(COALESCE(e.sin_fin, 0) AS VARCHAR)
            || ' (esperado al menos 1 y 0)',
          GETDATE(), CURRENT_USER
-  FROM ( SELECT COUNT(*) AS n,
-                SUM(CASE WHEN fecha_hora_fin IS NULL THEN 1 ELSE 0 END) AS sin_fin
+  FROM ( SELECT SUM(CASE WHEN etapa = 'ubicaciones' THEN 1 ELSE 0 END) AS n,
+                SUM(CASE WHEN etapa = 'ubicaciones' AND fecha_hora_fin IS NULL THEN 1 ELSE 0 END) AS sin_fin,
+                SUM(CASE WHEN etapa = 'sin_novedad' THEN 1 ELSE 0 END) AS sin_nov
            FROM bdm_stage.mock_ord_control_etapa
-          WHERE lote = p_lote AND etapa = 'ubicaciones' ) e;
+          WHERE lote = p_lote AND etapa IN ('ubicaciones', 'sin_novedad') ) e;
 
   -- F3-09 y F3-10. BLOQUEADO, y el motivo es que NO ESTAN EN EL LEGADO que
   -- tenemos. Buscados ICBDIR y 'NO VALIDA' en los 13.826 renglones de

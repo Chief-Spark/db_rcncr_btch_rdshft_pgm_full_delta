@@ -995,8 +995,11 @@ BEGIN
   -- posicion de GEO, que el detalle muestra igual en el LISTAGG.
   INSERT INTO bdm_datos.cert_resultado
     (lote, modo, criterio, estado, detalle, fecha_hora, usuario_bd)
+  -- SLCOPRBA-1450: un DELTA sin novedad sale por la guarda antes de las
+  -- reglas y no deja traza de etapas. Eso es NO_APLICA, no FAILED.
   SELECT p_lote, p_fase, 'G-01',
-         CASE WHEN MAX(CASE WHEN etapa = 'regla1' THEN fecha_hora_inicio END)
+         CASE WHEN MAX(sn.n) > 0 THEN 'NO_APLICA'
+              WHEN MAX(CASE WHEN etapa = 'regla1' THEN fecha_hora_inicio END)
                  < MAX(CASE WHEN etapa = 'regla2' THEN fecha_hora_inicio END)
                AND MAX(CASE WHEN etapa = 'regla2' THEN fecha_hora_inicio END)
                  < MAX(CASE WHEN etapa = 'regla3' THEN fecha_hora_inicio END)
@@ -1004,9 +1007,12 @@ BEGIN
          'orden de etapas segun la traza='
            || COALESCE(LISTAGG(etapa, ' -> ') WITHIN GROUP (ORDER BY fecha_hora_inicio), 'sin traza'),
          GETDATE(), CURRENT_USER
-  FROM   bdm_datos.unif_control_etapa_mock
-  WHERE  lote = p_lote
-    AND  etapa IN ('regla1','regla2','geo','regla3');
+  FROM   ( SELECT COUNT(*) AS n
+             FROM bdm_datos.unif_alcance_censo_mock
+            WHERE lote = p_lote AND watermark_origen = 'SIN_NOVEDAD' ) sn
+  LEFT JOIN bdm_datos.unif_control_etapa_mock
+         ON lote = p_lote
+        AND etapa IN ('regla1','regla2','geo','regla3');
 
   -- G-02. Un padre de R1 puede ser hija en R2.
   --

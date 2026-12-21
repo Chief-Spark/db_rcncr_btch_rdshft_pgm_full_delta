@@ -59,8 +59,10 @@ BEGIN
   FROM   bdm_tempo.v_mock_relacion_persona_ubicacion rpu
   LEFT JOIN bdm_datos.mat_info_ubicacion_mock m
          ON m.id = rpu.cod_dw_persona_ubic
-  WHERE  rpu.fecha_relacion_persona_ubicaci >= p_watermark
-     OR  rpu.fecha_relacion_persona_ubicaci IS NULL;
+  WHERE  rpu.fecha_relacion_persona_ubicaci >= p_watermark;
+    -- SLCOPRBA-1450 (2026-12-21): la fecha NULA ya no entra al DELTA. En PDN eran
+    -- 161 M relaciones que reentraban en cada corrida sin aportar novedad (contactos
+    -- sin contactEventLastUpdated). Las cubre el FULL periodico.
 
   -- ------------------------------------------------------------
   -- Paso 7 del legado: universo base (TMP_UBICA_ETAPA_1).

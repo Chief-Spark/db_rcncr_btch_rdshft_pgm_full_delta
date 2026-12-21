@@ -48,6 +48,8 @@ DECLARE
     v_corrida_id    BIGINT;
     v_modo_efectivo VARCHAR(64);
     v_bootstrap     BOOLEAN := FALSE;
+    v_n_sin_nov     BIGINT;
+    v_sin_novedad   BOOLEAN := FALSE;
     v_wm_anterior   DATE;
     v_wm_nuevo      DATE;
     v_pers          BIGINT := 0;
@@ -89,11 +91,19 @@ BEGIN
       FROM bdm_datos.ord_control
      WHERE corrida_id = v_corrida_id;
 
+    SELECT COUNT(*) INTO v_n_sin_nov
+      FROM bdm_datos.ord_control_etapa
+     WHERE corrida_id = v_corrida_id AND etapa = 'sin_novedad';
+    v_sin_novedad := (v_n_sin_nov > 0);
+
     BEGIN
         v_etapa_actual := 'consolidacion';
-        CALL bdm_datos.sp_rcn_ctl_ord_traza_inicio(v_corrida_id, v_lote, 'consolidacion');
-        CALL bdm_datos.sp_ordenamiento_consolidacion_edf();
-        CALL bdm_datos.sp_rcn_ctl_ord_traza_fin(v_corrida_id, 'consolidacion', 'completado', 0, 0);
+        -- SLCOPRBA-1450: sin novedad no se consolida; el cleanup y el censo si.
+        IF NOT v_sin_novedad THEN
+            CALL bdm_datos.sp_rcn_ctl_ord_traza_inicio(v_corrida_id, v_lote, 'consolidacion');
+            CALL bdm_datos.sp_ordenamiento_consolidacion_edf();
+            CALL bdm_datos.sp_rcn_ctl_ord_traza_fin(v_corrida_id, 'consolidacion', 'completado', 0, 0);
+        END IF;
 
         v_etapa_actual := 'cleanup';
         CALL bdm_datos.sp_rcn_ctl_ord_traza_inicio(v_corrida_id, v_lote, 'cleanup');
@@ -131,7 +141,8 @@ BEGIN
             stg_residuales, fecha_hora, usuario_bd
         )
         SELECT v_corrida_id, v_lote, v_modo_efectivo, v_wm_anterior,
-               CASE WHEN v_bootstrap THEN 'BOOTSTRAP' ELSE 'CONTROL' END,
+               CASE WHEN v_sin_novedad THEN 'SIN_NOVEDAD'
+                    WHEN v_bootstrap THEN 'BOOTSTRAP' ELSE 'CONTROL' END,
                alc.filas, alc.personas, org.por_ubic, org.por_unif,
                NULL, NULL, org.por_cta, NULL,
                NULL, NULL,

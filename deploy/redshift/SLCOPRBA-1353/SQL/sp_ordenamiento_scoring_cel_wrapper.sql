@@ -40,6 +40,7 @@ DECLARE
     v_lote_txt   VARCHAR;
     v_lote       INTEGER;
     v_corrida_id BIGINT;
+    v_sin_novedad BIGINT;
 BEGIN
     v_lote_txt := bdm_datos.unif_resolver_param('LOTE', in_id_facturacion);
 
@@ -66,6 +67,14 @@ BEGIN
     END IF;
 
     BEGIN
+        -- SLCOPRBA-1450: si el nivel 2 marco la corrida 'sin_novedad', no se puntua.
+        SELECT COUNT(*) INTO v_sin_novedad
+          FROM bdm_datos.ord_control_etapa
+         WHERE corrida_id = v_corrida_id AND etapa = 'sin_novedad';
+        IF v_sin_novedad > 0 THEN
+            RAISE INFO 'ORDENAMIENTO scoring_cel: corrida % sin novedad, se omite', v_corrida_id;
+            RETURN;
+        END IF;
         CALL bdm_datos.sp_rcn_ctl_ord_traza_inicio(v_corrida_id, v_lote, 'scoring_cel');
         CALL bdm_datos.sp_ordenamiento_scoring_cel_edf();
         CALL bdm_datos.sp_rcn_ctl_ord_traza_fin(v_corrida_id, 'scoring_cel', 'completado', 0, 0);

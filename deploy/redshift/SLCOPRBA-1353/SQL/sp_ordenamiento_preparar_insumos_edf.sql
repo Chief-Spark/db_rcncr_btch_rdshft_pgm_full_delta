@@ -23,6 +23,9 @@ CREATE OR REPLACE PROCEDURE bdm_datos.sp_ordenamiento_preparar_insumos_edf(
 NONATOMIC
 LANGUAGE plpgsql
 AS $$
+DECLARE
+  v_sp        VARCHAR(64) := 'sp_ordenamiento_preparar_insumos_edf';
+  v_hash_base BIGINT;
 BEGIN
   -- Limpieza staging previo
   DROP TABLE IF EXISTS bdm_tempo.stg_contacto_canal;
@@ -52,7 +55,9 @@ BEGIN
     FROM bdm_tempo.v_xpm_relacion_persona_ubicacion rpu
     WHERE COALESCE(p_modo, 'FULL') = 'FULL'
        OR rpu.fecha_relacion_persona_ubicaci >= p_watermark
-       OR rpu.fecha_relacion_persona_ubicaci IS NULL
+    -- SLCOPRBA-1450 (2026-12-21): la fecha NULA ya no entra al DELTA. En PDN eran
+    -- 161 M relaciones que reentraban en cada corrida sin aportar novedad (contactos
+    -- sin contactEventLastUpdated). Las cubre el FULL periodico.
     UNION
     SELECT rpu.id_buro_persona
     FROM bdm_tempo.v_xpm_relacion_persona_ubicacion rpu
@@ -102,7 +107,6 @@ BEGIN
   FROM bdm_tempo.v_xpm_relacion_persona_ubicacion rpu
   WHERE COALESCE(p_modo, 'FULL') = 'FULL'
      OR rpu.fecha_relacion_persona_ubicaci >= p_watermark
-     OR rpu.fecha_relacion_persona_ubicaci IS NULL
   UNION ALL
   SELECT rpu.id_buro_persona,
          CAST('UNIFICACION' AS VARCHAR(20))
@@ -122,42 +126,86 @@ BEGIN
 
   -- ------------------------------------------------------------
   -- LA TERCERA RAMA (BTT, la persona a la que le cambio una CUENTA) VA APARTE
-  -- Y SOLO EN DELTA (2026-12-14). Antes era un UNION dentro de las dos
-  -- sentencias de arriba con el predicado p_modo = 'DELTA', y aun en FULL
-  -- Redshift PLANEA la rama: en PDN xpm_bestaccounts llega ENMASCARADO por el
-  -- datashare y el FULL moria en stg_ord_personas_alcance con
-  -- XX000: cross-cluster query of the masked relation "xpm_bestaccounts".
-  -- Ahora en FULL ni se toca la vista. EN DELTA LA LOGICA NO CAMBIA: la rama
-  -- se evalua igual que antes y, si la fuente no responde, el DELTA falla
-  -- (no se traga el error: un alcance sin la rama CUENTA seria otro universo).
+  -- Y SOLO EN DELTA (2026-12-14): en FULL ni se toca la vista de cuentas.
   --
-  -- Mismas reglas que antes: el DISTINCT por persona se conserva con un
-  -- anti-join contra el alcance (LEFT JOIN, no EXISTS correlacionado), y el
-  -- origen CUENTA se registra para el censo.
+  -- 2026-12-21: ENTRA POR CAMBIO DE HASH, NO POR fecha_nov. Medido en PDN,
+  -- fecha_nov es el CORTE del reporte (fin de mes: 31-oct 198 M cuentas,
+  -- 30-nov 80 M), no la fecha en que algo cambio: con '>= watermark' entraban
+  -- 80,8 M cuentas en cada DELTA sin novedad. Ahora entra la cuenta cuyo hash
+  -- de atributos no esta ya en la tabla de hash, que es como el legado detecta
+  -- el cambio (PRO_ORD_FINAL_CTA_ATRIBUTOS:110-133).
+  --
+  -- EL CONCATENA ES COPIA LITERAL DEL DE sp_ordenamiento_cuentas_edf (el que
+  -- escribe la tabla de hash). Si uno cambia y el otro no, TODA cuenta sale
+  -- como cambiada en cada DELTA. Lo caza F1-01 en DELTA1, que exige cero.
+  --
+  -- SOLO PERSONAS QUE YA TIENEN HASH. Quien nunca entro a un FULL (cuentas
+  -- de personas sin relacion de ubicacion) no tiene contra que comparar y
+  -- saldria cambiado siempre; si un dia aparece su relacion, entra por la
+  -- rama de ubicacion.
+  --
+  -- SIN LINEA BASE NO HAY RAMA. Si la tabla de hash esta vacia (un FULL cuya
+  -- Fase 2 no corrio), comparar marcaria todas las cuentas: se omite con
+  -- WARNING y el FULL siguiente la siembra.
   -- ------------------------------------------------------------
   IF COALESCE(p_modo, 'FULL') = 'DELTA' AND p_watermark IS NOT NULL THEN
-    CREATE TABLE bdm_tempo.stg_ord_alcance_cuenta
-    DISTSTYLE KEY
-    DISTKEY (id_buro_persona)
-    AS
-    SELECT DISTINCT c.id_buro_persona
-    FROM bdm_tempo.v_xpm_cuenta c
-    WHERE c.fecha_nov >= p_watermark;
+    SELECT COUNT(*) INTO v_hash_base
+      FROM ( SELECT cod_dw_cta FROM bdm_datos.cuenta_atributo_hash LIMIT 1 ) hb;
 
-    INSERT INTO bdm_tempo.stg_ord_personas_alcance (id_buro_persona)
-    SELECT ac.id_buro_persona
-    FROM bdm_tempo.stg_ord_alcance_cuenta ac
-    LEFT JOIN bdm_tempo.stg_ord_personas_alcance alc
-           ON alc.id_buro_persona = ac.id_buro_persona
-    WHERE alc.id_buro_persona IS NULL;
+    IF v_hash_base = 0 THEN
+      RAISE WARNING '%: rama CUENTA omitida, cuenta_atributo_hash esta vacia (sin linea base)', v_sp;
+    ELSE
+      CREATE TABLE bdm_tempo.stg_ord_alcance_cuenta
+      DISTSTYLE KEY
+      DISTKEY (id_buro_persona)
+      AS
+      SELECT DISTINCT h.id_buro_persona
+      FROM (
+        SELECT c.cod_pin_persona,
+               c.id_buro_persona,
+               c.cod_dw_cta,
+               MD5(   COALESCE(CAST(TRIM(c.cod_clase_garantia_buro_fte) AS VARCHAR(20)), '0')
+                   || '0'
+                   || COALESCE(CAST(TRIM(CAST(c.valor_cuota_mensual AS VARCHAR)) AS VARCHAR(20)), '0')
+                   || COALESCE(CAST(TRIM(CAST(c.valor_saldo         AS VARCHAR)) AS VARCHAR(20)), '0')
+                   || COALESCE(CAST(TRIM(CAST(c.numero_dias_mora    AS VARCHAR)) AS VARCHAR(20)), '0')
+                   || '0'
+                   || COALESCE(CAST(TRIM(CAST(c.num_cuotas_pagadas  AS VARCHAR)) AS VARCHAR(20)), '0')
+                   || '0'
+                   || '0'
+                   || COALESCE(CAST(TRIM(CAST(c.num_cuotas_pactadas AS VARCHAR)) AS VARCHAR(20)), '0')
+                   || '0' || '0' || '0' || '0'
+                   || '0' || '0'
+                   || '0'
+                   || '0'
+                   || '0' ) AS cod_hash
+        FROM bdm_tempo.v_xpm_cuenta c
+      ) h
+      INNER JOIN ( SELECT DISTINCT id_buro_persona
+                     FROM bdm_datos.cuenta_atributo_hash ) p
+              ON p.id_buro_persona = h.id_buro_persona
+      LEFT JOIN bdm_datos.cuenta_atributo_hash b
+             ON  b.cod_pin_persona = h.cod_pin_persona
+             AND b.id_buro_persona = h.id_buro_persona
+             AND b.cod_dw_cta      = h.cod_dw_cta
+             AND b.cod_dw_hash     = h.cod_hash
+      WHERE b.cod_dw_cta IS NULL;
 
-    INSERT INTO bdm_tempo.stg_ord_alcance_origen (id_buro_persona, origen)
-    SELECT ac.id_buro_persona, CAST('CUENTA' AS VARCHAR(20))
-    FROM bdm_tempo.stg_ord_alcance_cuenta ac;
+      INSERT INTO bdm_tempo.stg_ord_personas_alcance (id_buro_persona)
+      SELECT ac.id_buro_persona
+      FROM bdm_tempo.stg_ord_alcance_cuenta ac
+      LEFT JOIN bdm_tempo.stg_ord_personas_alcance alc
+             ON alc.id_buro_persona = ac.id_buro_persona
+      WHERE alc.id_buro_persona IS NULL;
 
-    DROP TABLE IF EXISTS bdm_tempo.stg_ord_alcance_cuenta;
+      INSERT INTO bdm_tempo.stg_ord_alcance_origen (id_buro_persona, origen)
+      SELECT ac.id_buro_persona, CAST('CUENTA' AS VARCHAR(20))
+      FROM bdm_tempo.stg_ord_alcance_cuenta ac;
 
-    ANALYZE bdm_tempo.stg_ord_personas_alcance;
+      DROP TABLE IF EXISTS bdm_tempo.stg_ord_alcance_cuenta;
+
+      ANALYZE bdm_tempo.stg_ord_personas_alcance;
+    END IF;
   END IF;
 
   -- 1) RPU post-unificacion (sin join orden_prioridad - evita fan-out en staging)

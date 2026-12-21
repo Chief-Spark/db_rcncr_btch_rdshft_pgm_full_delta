@@ -31,8 +31,10 @@ BEGIN
   SELECT DISTINCT rpu.id_buro_persona
   FROM   bdm_tempo.v_mock_relacion_persona_ubicacion rpu
   WHERE  p_modo = 'FULL'
-     OR  rpu.fecha_relacion_persona_ubicaci >= p_watermark
-     OR  rpu.fecha_relacion_persona_ubicaci IS NULL;
+     OR  rpu.fecha_relacion_persona_ubicaci >= p_watermark;
+    -- SLCOPRBA-1450 (2026-12-21): la fecha NULA ya no entra al DELTA. En PDN eran
+    -- 161 M relaciones que reentraban en cada corrida sin aportar novedad (contactos
+    -- sin contactEventLastUpdated). Las cubre el FULL periodico.
 
   -- ------------------------------------------------------------
   -- EL DRIVER DEL UNIVERSO, YA FILTRADO Y MATERIALIZADO -- Fase 3 (incidente de PDN,

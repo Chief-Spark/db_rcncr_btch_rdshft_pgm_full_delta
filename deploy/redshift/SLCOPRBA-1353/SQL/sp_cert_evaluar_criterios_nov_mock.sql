@@ -312,9 +312,10 @@ BEGIN
   -- ------------------------------------------------------------
   -- Apoyo de NOV-UB-12: las DOS RAMAS de la ventana del DELTA, separadas.
   --
-  -- POR QUE HACE FALTA SEPARARLAS. La ventana del SP es
+  -- POR QUE HACE FALTA SEPARARLAS. La ventana del SP ERA
   --   fecha_relacion_persona_ubicaci >= watermark OR fecha IS NULL
-  -- (sp_novedades_ubicacion_edf.sql:78-79). Un NOV-UB-12 que solo cuenta
+  -- (sp_novedades_ubicacion_edf.sql:78-79). Desde el 2026-12-21 la rama nula
+  -- ya no entra, de modo que por_nula debe salir 0; se sigue midiendo. Un NOV-UB-12 que solo cuenta
   -- cambios da PASSED aunque la rama de FECHA no haya aportado una sola
   -- fila, y eso fue exactamente lo que paso en el job DEV/DATABASE #409: el
   -- orquestador cerraba la corrida con CURRENT_DATE como watermark nuevo en

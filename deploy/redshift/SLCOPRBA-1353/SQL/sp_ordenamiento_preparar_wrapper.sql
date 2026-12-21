@@ -51,6 +51,8 @@ DECLARE
     v_bootstrap     BOOLEAN := FALSE;
     v_corrida_id    BIGINT;
     v_etapa_actual  VARCHAR(30);
+    v_novedad       BIGINT;
+    v_sin_novedad   BOOLEAN := FALSE;
 BEGIN
     v_modo      := bdm_datos.fw_resolver_param('MODO',  in_nemotecnico);
     v_lote_txt  := bdm_datos.unif_resolver_param('LOTE',  in_id_facturacion);
@@ -108,6 +110,31 @@ BEGIN
         );
         CALL bdm_datos.sp_rcn_ctl_ord_traza_fin(v_corrida_id, 'preparar', 'completado', 0, 0);
 
+        -- GUARDA "SIN NOVEDAD" (SLCOPRBA-1450, 2026-12-21). Misma regla que
+        -- 19_sp_ordenamiento_ciclo.sql. La deja escrita como etapa 'sin_novedad' en
+        -- ord_control_etapa: los niveles 3 y 4 son otras sesiones y la leen de ahi
+        -- para no puntuar ni consolidar.
+        v_sin_novedad := FALSE;
+        IF v_modo_efectivo = 'DELTA' THEN
+            SELECT COUNT(*) INTO v_novedad
+              FROM ( SELECT 1 AS x FROM bdm_tempo.v_xpm_relacion_persona_ubicacion rpu
+                      WHERE rpu.fecha_relacion_persona_ubicaci > v_wm_anterior
+                     UNION ALL
+                     SELECT 1 FROM bdm_datos.unificacion_direccion u
+                      WHERE u.lote = v_lote OR u.lote_actualizacion = v_lote
+                     UNION ALL
+                     SELECT 1 FROM bdm_tempo.stg_ord_alcance_origen o
+                      WHERE o.origen = 'CUENTA' ) n;
+            IF v_novedad = 0 THEN
+                v_sin_novedad := TRUE;
+                RAISE INFO 'ORDENAMIENTO preparar: DELTA sin novedad (nada posterior a %); no se puntua', v_wm_anterior;
+                CALL bdm_datos.sp_rcn_ctl_ord_traza_inicio(v_corrida_id, v_lote, 'sin_novedad');
+                CALL bdm_datos.sp_rcn_ctl_ord_traza_fin(v_corrida_id, 'sin_novedad', 'completado', 0, 0);
+            END IF;
+        END IF;
+
+        IF NOT v_sin_novedad THEN
+
         -- Fase 2 antes de la 3: el Portafolio es insumo del vector.
         v_etapa_actual := 'cuentas';
         CALL bdm_datos.sp_rcn_ctl_ord_traza_inicio(v_corrida_id, v_lote, 'cuentas');
@@ -118,6 +145,7 @@ BEGIN
         CALL bdm_datos.sp_rcn_ctl_ord_traza_inicio(v_corrida_id, v_lote, 'ubicaciones');
         CALL bdm_datos.sp_ordenamiento_ubicaciones_edf(v_lote);
         CALL bdm_datos.sp_rcn_ctl_ord_traza_fin(v_corrida_id, 'ubicaciones', 'completado', 0, 0);
+        END IF;  -- IF NOT v_sin_novedad
     EXCEPTION
         WHEN OTHERS THEN
             IF v_etapa_actual IS NOT NULL THEN

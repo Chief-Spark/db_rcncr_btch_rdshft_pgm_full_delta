@@ -230,6 +230,58 @@ BEGIN
     CALL bdm_datos.sp_preparar_base_contacto_edf(v_lote);
 
     -- ========================================================
+    -- GUARDA "SIN NOVEDAD" (SLCOPRBA-1450, 2026-12-21). En PDN el DELTA del
+    -- 21-dic midio ventana_por_fecha = ventana_en_la_frontera = 967.280: todo
+    -- lo que entraba estaba fechado EXACTAMENTE en el watermark (el predicado
+    -- es '>=' inclusivo) y no habia una sola relacion posterior. Procesarlo
+    -- cuesta horas y no cambia nada. Si ninguna relacion trae fecha ESTRICTA-
+    -- MENTE posterior al watermark, la corrida se cierra 'completado' con el
+    -- watermark intacto y el censo escrito, sin pasar por R1/R2/GEO/R3.
+    --
+    -- La novedad sale del mismo SELECT del censo: fecha >= wm menos fecha = wm.
+    -- Lo que llegue tarde con fecha igual a la frontera espera a la siguiente
+    -- corrida con novedad o al FULL periodico.
+    -- ========================================================
+    IF v_modo_efectivo = 'DELTA' THEN
+        SELECT COUNT(CASE WHEN rpu.fecha_relacion_persona_ubicaci >= v_wm_anterior
+                          THEN 1 END),
+               COUNT(CASE WHEN rpu.fecha_relacion_persona_ubicaci IS NULL
+                          THEN 1 END),
+               COUNT(CASE WHEN rpu.fecha_relacion_persona_ubicaci = v_wm_anterior
+                          THEN 1 END),
+               COUNT(DISTINCT CASE WHEN rpu.fecha_relacion_persona_ubicaci >= v_wm_anterior
+                                   THEN rpu.id_buro_persona END)
+          INTO v_vent_fecha, v_vent_nula, v_vent_frontera, v_vent_personas
+          FROM bdm_tempo.v_xpm_relacion_persona_ubicacion rpu
+         WHERE COALESCE(rpu.bloqueado, 0) = 0
+           AND ( rpu.fecha_relacion_persona_ubicaci >= v_wm_anterior
+                 OR rpu.fecha_relacion_persona_ubicaci IS NULL );
+
+        IF v_vent_fecha - v_vent_frontera = 0 THEN
+            RAISE INFO 'sp_unificacion_ciclo: DELTA sin novedad (ninguna relacion con fecha posterior a %); no se procesa', v_wm_anterior;
+
+            INSERT INTO bdm_datos.unif_alcance_censo (
+                corrida_id, lote, modo, watermark_usado, watermark_origen,
+                ventana_por_fecha, ventana_por_fecha_nula, ventana_en_la_frontera,
+                ventana_personas, universo_relaciones, universo_personas,
+                fecha_hora, usuario_bd
+            )
+            VALUES (
+                v_corrida_id, v_lote, v_modo_efectivo, v_wm_anterior,
+                'SIN_NOVEDAD',
+                v_vent_fecha, v_vent_nula, v_vent_frontera, v_vent_personas,
+                0, 0,
+                GETDATE(), CURRENT_USER
+            );
+
+            CALL bdm_datos.sp_rcn_ctl_unif_cerrar(
+                v_corrida_id, 'completado', v_wm_anterior, 0, 0, 0
+            );
+            RETURN;
+        END IF;
+    END IF;
+
+    -- ========================================================
     -- (6) TRUNCATE CONDICIONAL AL MODO EFECTIVO -- Task 4.2 (Req 5.3, 10.2)
     -- Solo el camino FULL/Bootstrap resetea la Tabla_Destino, y lo hace UNA sola
     -- vez al inicio de la corrida (antes de encadenar R1->R2->GEO->R3). En DELTA
@@ -518,7 +570,11 @@ BEGIN
                           THEN 1 END),
                COUNT(CASE WHEN rpu.fecha_relacion_persona_ubicaci = v_wm_anterior
                           THEN 1 END),
-               COUNT(DISTINCT rpu.id_buro_persona)
+               -- 2026-12-21: la fecha nula ya no entra al DELTA. Se sigue
+               -- CONTANDO (ventana_por_fecha_nula) como lo que se queda fuera,
+               -- pero las personas son solo las de la ventana por fecha.
+               COUNT(DISTINCT CASE WHEN rpu.fecha_relacion_persona_ubicaci >= v_wm_anterior
+                                   THEN rpu.id_buro_persona END)
           INTO v_vent_fecha, v_vent_nula, v_vent_frontera, v_vent_personas
           FROM bdm_tempo.v_xpm_relacion_persona_ubicacion rpu
          WHERE COALESCE(rpu.bloqueado, 0) = 0
