@@ -167,7 +167,13 @@ BEGIN
         CALL bdm_datos.sp_rcn_ctl_ord_traza_inicio(v_corrida_id, v_lote, 'cleanup');
         -- Conteos antes de dropear staging
         SELECT COUNT(*) INTO v_pers FROM bdm_tempo.stg_ord_personas_alcance;
-        SELECT COUNT(*) INTO v_contactos FROM bdm_tempo.stg_insumo_direccion;
+        -- SLCOPRBA-1450 (PDN 22-dic, 42P01): sin novedad no corre 'ubicaciones',
+        -- que es quien crea stg_insumo_direccion. Contarla tumbaba el cierre.
+        IF v_sin_novedad THEN
+            v_contactos := 0;
+        ELSE
+            SELECT COUNT(*) INTO v_contactos FROM bdm_tempo.stg_insumo_direccion;
+        END IF;
         SELECT COUNT(*) INTO v_scores
           FROM bdm_datos.score_ordenamiento s
          WHERE s.id_buro_persona IN (
