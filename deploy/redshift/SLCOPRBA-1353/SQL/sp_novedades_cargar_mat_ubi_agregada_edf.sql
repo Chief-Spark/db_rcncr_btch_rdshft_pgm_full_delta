@@ -81,6 +81,9 @@ CREATE OR REPLACE PROCEDURE bdm_datos.sp_novedades_cargar_mat_ubi_agregada_edf(
 NONATOMIC
 LANGUAGE plpgsql
 AS $$
+DECLARE
+  v_final BIGINT;
+  v_fuera BIGINT;
 BEGIN
 
   -- ------------------------------------------------------------
@@ -232,6 +235,59 @@ BEGIN
   WHERE s.severidad = 1;
 
   DROP TABLE IF EXISTS bdm_tempo.stg_nov_ubiagr_llaves;
+
+  -- ------------------------------------------------------------
+  -- LA FOTO MANDA (PDN 22-dic): las llaves de la tabla que la etapa final
+  -- de hoy no trae salen. La etapa final es la foto completa del universo;
+  -- el legado vaciaba la MAT antes de cargar (111.BTQ:817-836) y el UPSERT
+  -- solo dejaba para siempre la llave vieja cuando cambiaba el dato o la
+  -- geografia. Va DESPUES del INSERT para comparar contra lo ya cargado, y
+  -- con la misma guarda de etapa vacia que Ubicacion.
+  -- ------------------------------------------------------------
+  SELECT COUNT(*) INTO v_final FROM bdm_tempo.stg_nov_ubiagr_etapa_final;
+  IF v_final > 0 THEN
+    DROP TABLE IF EXISTS bdm_tempo.stg_nov_ubiagr_fuera;
+    CREATE TABLE bdm_tempo.stg_nov_ubiagr_fuera
+    DISTSTYLE KEY DISTKEY (info_basica)
+    AS
+    SELECT b.info_basica, b.tipo_identificacion, b.numero_identificacion,
+           b.ubicacion_dato, b.ubicacion_codigodane, b.ubicacion_ciudad,
+           b.ubicacion_departamento
+    FROM bdm_datos.mat_ubicacion_agregada b
+    LEFT JOIN ( SELECT DISTINCT info_basica, tipo_identificacion,
+                       numero_identificacion, ubicacion_dato,
+                       ubicacion_codigodane, ubicacion_ciudad,
+                       ubicacion_departamento, 1 AS marca
+                  FROM bdm_tempo.stg_nov_ubiagr_etapa_final ) s
+           -- Con COALESCE: una llave con un NULL no casaria por igualdad y
+           -- la fila recien insertada saldria como "fuera". Mismos
+           -- centinelas que la Severidad ('SV' texto, -1 numero).
+           ON COALESCE(s.info_basica, -1)              = COALESCE(b.info_basica, -1)
+          AND COALESCE(s.tipo_identificacion, 'SV')    = COALESCE(b.tipo_identificacion, 'SV')
+          AND COALESCE(s.numero_identificacion, -1)    = COALESCE(b.numero_identificacion, -1)
+          AND COALESCE(s.ubicacion_dato, 'SV')         = COALESCE(b.ubicacion_dato, 'SV')
+          AND COALESCE(s.ubicacion_codigodane, 'SV')   = COALESCE(b.ubicacion_codigodane, 'SV')
+          AND COALESCE(s.ubicacion_ciudad, 'SV')       = COALESCE(b.ubicacion_ciudad, 'SV')
+          AND COALESCE(s.ubicacion_departamento, 'SV') = COALESCE(b.ubicacion_departamento, 'SV')
+    WHERE s.marca IS NULL;
+
+    SELECT COUNT(*) INTO v_fuera FROM bdm_tempo.stg_nov_ubiagr_fuera;
+    RAISE INFO 'mat_ubicacion_agregada: % filas salen del universo', v_fuera;
+
+    DELETE FROM bdm_datos.mat_ubicacion_agregada
+    USING bdm_tempo.stg_nov_ubiagr_fuera k
+    WHERE COALESCE(bdm_datos.mat_ubicacion_agregada.info_basica, -1)              = COALESCE(k.info_basica, -1)
+      AND COALESCE(bdm_datos.mat_ubicacion_agregada.tipo_identificacion, 'SV')    = COALESCE(k.tipo_identificacion, 'SV')
+      AND COALESCE(bdm_datos.mat_ubicacion_agregada.numero_identificacion, -1)    = COALESCE(k.numero_identificacion, -1)
+      AND COALESCE(bdm_datos.mat_ubicacion_agregada.ubicacion_dato, 'SV')         = COALESCE(k.ubicacion_dato, 'SV')
+      AND COALESCE(bdm_datos.mat_ubicacion_agregada.ubicacion_codigodane, 'SV')   = COALESCE(k.ubicacion_codigodane, 'SV')
+      AND COALESCE(bdm_datos.mat_ubicacion_agregada.ubicacion_ciudad, 'SV')       = COALESCE(k.ubicacion_ciudad, 'SV')
+      AND COALESCE(bdm_datos.mat_ubicacion_agregada.ubicacion_departamento, 'SV') = COALESCE(k.ubicacion_departamento, 'SV');
+
+    DROP TABLE IF EXISTS bdm_tempo.stg_nov_ubiagr_fuera;
+  ELSE
+    RAISE WARNING 'mat_ubicacion_agregada: etapa final vacia, no se purga';
+  END IF;
 
   -- stg_nov_ubiagr_sev NO se borra aqui: la lee el orquestador. Ver cabecera.
 

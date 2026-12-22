@@ -55,6 +55,13 @@ SUST = [
     ("bdm_tempo.v_xpm_relacion_persona_ubicacion",      "bdm_tempo.v_mock_relacion_persona_ubicacion"),
     # tablas
     ("bdm_datos.mat_info_ubicacion",                    "bdm_datos.mat_info_ubicacion_mock"),
+    # Las tres de la Fase 1 y de la guarda sin novedad (21/22-dic), que se
+    # habian metido a mano en el espejo: sin ellas regenerar apuntaba el mock
+    # a la base, la vista de reportes y la unificacion REALES.
+    ("bdm_datos.sp_preparar_base_contacto_edf",         "bdm_datos.sp_preparar_base_contacto_mock"),
+    ("bdm_tempo.v_xpm_reporte_relacion_persona_ubica",  "bdm_tempo.v_mock_reporte_relacion_persona_ubica"),
+    ("bdm_datos.unificacion_direccion",                 "bdm_datos.unificacion_direccion_mock"),
+    ("bdm_tempo.stg_nov_ubica_fuera",                   "bdm_tempo.stg_mock_nov_ubica_fuera"),
     ("bdm_tempo.stg_nov_ubica_etapa_9",                 "bdm_tempo.stg_nov_ubica_etapa_9_mock"),
     ("bdm_tempo.stg_nov_ubica_etapa_2",                 "bdm_tempo.stg_nov_ubica_etapa_2_mock"),
 ]

@@ -12,7 +12,35 @@ CREATE OR REPLACE PROCEDURE bdm_datos.sp_novedades_cargar_mat_ubicacion_mock(
 NONATOMIC
 LANGUAGE plpgsql
 AS $$
+DECLARE
+  v_etapa9 BIGINT;
+  v_fuera  BIGINT;
 BEGIN
+
+  -- 0) Salida del universo: ids de la tabla que la foto de hoy no trae.
+  SELECT COUNT(*) INTO v_etapa9 FROM bdm_tempo.stg_nov_ubica_etapa_9_mock;
+  IF v_etapa9 > 0 THEN
+    DROP TABLE IF EXISTS bdm_tempo.stg_mock_nov_ubica_fuera;
+    CREATE TABLE bdm_tempo.stg_mock_nov_ubica_fuera
+    DISTSTYLE KEY DISTKEY (id)
+    AS
+    SELECT u.id
+    FROM bdm_datos.mat_info_ubicacion_mock u
+    LEFT JOIN ( SELECT DISTINCT id FROM bdm_tempo.stg_nov_ubica_etapa_9_mock ) e
+           ON e.id = u.id
+    WHERE e.id IS NULL;
+
+    SELECT COUNT(*) INTO v_fuera FROM bdm_tempo.stg_mock_nov_ubica_fuera;
+    RAISE INFO 'mat_info_ubicacion: % filas salen del universo', v_fuera;
+
+    DELETE FROM bdm_datos.mat_info_ubicacion_mock
+    USING bdm_tempo.stg_mock_nov_ubica_fuera f
+    WHERE bdm_datos.mat_info_ubicacion_mock.id = f.id;
+
+    DROP TABLE IF EXISTS bdm_tempo.stg_mock_nov_ubica_fuera;
+  ELSE
+    RAISE WARNING 'mat_info_ubicacion: etapa 9 vacia, no se purga';
+  END IF;
 
   -- 1) Baja: la fila bloqueada desaparece de la tabla final (130.TPT:703).
   DELETE FROM bdm_datos.mat_info_ubicacion_mock

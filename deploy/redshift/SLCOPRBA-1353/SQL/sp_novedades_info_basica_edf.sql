@@ -51,8 +51,9 @@
 --
 -- GRANO: una fila por persona. La llave de la tabla es ID SOLA -- el UPSERT
 -- une por STG.ID = B.ID (120.TPT:261-262) --, y la vista ya garantiza una
--- fila por persona (el ranking de identificaciones va dentro de ella). Aqui
--- no hay ningun join que pueda multiplicar.
+-- fila por persona (el ranking de identificaciones va dentro de ella).
+-- PDN 22-dic lo desmintio: el origen repite pins, y por eso el INSERT
+-- deduplica por id con ROW_NUMBER.
 --
 -- CONTRATO DE CARGA: FOTO COMPLETA, igual que el AS-IS (111.BTQ:820 hace
 -- DELETE ... ALL antes de cargar). TRUNCATE + INSERT, y por eso no hay
@@ -103,11 +104,28 @@ BEGIN
          pb.cod_pin_persona,
          pb.rut,
          p_lote, GETDATE(), CURRENT_USER
-  FROM bdm_tempo.v_xpm_persona_basica pb
-  -- Sin id no hay llave, y una fila sin llave no la puede leer nadie: el
-  -- UPSERT del legado une por ID y una fila con ID nulo no casa ni con ella
-  -- misma. Se descarta aqui en vez de dejarla entrar y ensuciar el conteo.
-  WHERE pb.id_buro_persona IS NOT NULL;
+  FROM ( SELECT v.*,
+                -- UNA FILA POR PERSONA, Y YA NO SE SUPONE (SLCOPRBA-1450,
+                -- PDN 22-dic): el xpm de EDF en PDN trae 165 pins repetidos
+                -- ~200 veces cada uno (cero colisiones de hash: es el mismo
+                -- pin), y la vista los dejaba pasar. La llave de la tabla es
+                -- ID sola, asi que se queda una fila, con desempate fijo
+                -- para que dos corridas elijan la misma.
+                ROW_NUMBER() OVER (
+                  PARTITION BY v.id_buro_persona
+                  ORDER BY CASE WHEN v.numero_identificacion IS NULL THEN 1 ELSE 0 END,
+                           v.fecha_expedicion DESC NULLS LAST,
+                           v.cod_tipo_ident_fte NULLS LAST,
+                           v.numero_identificacion NULLS LAST,
+                           v.nombre_completo NULLS LAST
+                ) AS rn
+           FROM bdm_tempo.v_xpm_persona_basica v
+          -- Sin id no hay llave, y una fila sin llave no la puede leer
+          -- nadie: el UPSERT del legado une por ID y una fila con ID nulo no
+          -- casa ni con ella misma. Se descarta aqui en vez de dejarla
+          -- entrar y ensuciar el conteo.
+          WHERE v.id_buro_persona IS NOT NULL ) pb
+  WHERE pb.rn = 1;
 
 END;
 $$;

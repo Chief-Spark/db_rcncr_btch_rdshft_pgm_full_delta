@@ -27,7 +27,7 @@ SUST = [
      'bdm_tempo.stg_nov_ubiagr_etapa_final_mock'),
     # las 16 intermedias cambian de nombre A PROPOSITO, no de sufijo: real y
     # mock comparten el esquema bdm_tempo y una corrida pisaria a la otra.
-    (r'bdm_tempo\.stg_nov_ubiagr_(a\d+|r\d+|final1|sev|llaves)\b',
+    (r'bdm_tempo\.stg_nov_ubiagr_(a\d+|r\d+|final1|sev|llaves|fuera)\b',
      r'bdm_tempo.stg_mock_nov_ubiagr_\1'),
 ]
 
