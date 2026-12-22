@@ -101,6 +101,9 @@ BEGIN
                  UNION ALL
                  SELECT 1 FROM bdm_tempo.v_xpm_reporte_relacion_persona_ubica r
                   WHERE r.fecha_reporte > v_watermark
+                    -- PDN 22-dic: sin cutoffdate la vista pone CURRENT_DATE, y eso
+                    -- abria la guarda en TODA corrida. Esa fecha no es novedad.
+                    AND r.fecha_reporte < CURRENT_DATE
                  UNION ALL
                  SELECT 1 FROM bdm_datos.unificacion_direccion u
                   WHERE u.lote = v_lote OR u.lote_actualizacion = v_lote ) n;
