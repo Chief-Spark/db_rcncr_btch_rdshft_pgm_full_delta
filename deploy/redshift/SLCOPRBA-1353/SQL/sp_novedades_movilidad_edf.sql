@@ -86,11 +86,19 @@ BEGIN
          e9.estrato,
          e9.tipo_identificacion
   FROM      bdm_tempo.stg_nov_ubica_etapa_9 e9
-  -- La interseccion con Info Basica, igual que TMP_LUL.
-  INNER JOIN bdm_datos.mat_info_basica ib
+  -- La interseccion con Info Basica, igual que TMP_LUL. Por ids DISTINTOS:
+  -- PDN 22-dic, mat_info_basica traia 32.638 ids repetidos y el join
+  -- duplicaba la foto (837 M filas para 817 M llaves).
+  INNER JOIN (SELECT DISTINCT id FROM bdm_datos.mat_info_basica) ib
          ON ib.id = e9.info_basica
   WHERE e9.id IS NOT NULL
-    AND e9.info_basica IS NOT NULL;
+    AND e9.info_basica IS NOT NULL
+    -- SOLO DIRECCIONES. Movilidad es cambio de DIRECCION (Novedad.sql:1508,
+    -- CambioDir). Desde la tanda B la etapa 9 trae tambien TEL/CEL/EMAIL, y un
+    -- contacto de EDF con direccion+telefono+correo comparte (id, index) y por
+    -- tanto e9.id: sin este filtro se comparaba una calle contra un telefono
+    -- (PDN 22-dic: 222 M CAM_LOC falsos).
+    AND e9.clase = 'DIR';
 
   -- ------------------------------------------------------------
   -- Paso 2: la ULTIMA foto de cada ubicacion. Va en su propia tabla y no en
