@@ -15,9 +15,47 @@ LANGUAGE plpgsql
 AS $$
 BEGIN
 
-  TRUNCATE TABLE bdm_datos.mat_info_punto_interes_mock;
+  -- ------------------------------------------------------------
+  -- FECHA ESTABLE (SLCOPRBA-1450, 2026-12-23). La tabla se recarga entera en
+  -- cada corrida y antes TODAS sus filas quedaban con GETDATE(): el
+  -- exportador DELTA (fecha_actualizacion > frontera) las veia como cambiadas
+  -- y mandaba la tabla completa -- en PDN cientos de millones de filas -- a
+  -- DynamoDB y al Bureau. Ahora la fila que sale IDENTICA a la de la corrida
+  -- anterior conserva su fecha; la que cambio o es nueva lleva la de hoy.
+  --   1) foto: llave + huella (MD5 de las columnas del contrato, SIN lote,
+  --      fecha_actualizacion ni usuario_bd) + fecha, de la tabla actual;
+  --   2) nueva: el calculo de siempre, en una tabla con el MISMO DDL
+  --      (LIKE), para que la huella se calcule sobre los mismos tipos en los
+  --      dos lados -- un DATE contra un TIMESTAMP daria huellas distintas;
+  --   3) TRUNCATE + INSERT desde nueva, con la fecha de la foto si la huella
+  --      coincide.
+  -- La foto agrupa por (llave, huella): si la tabla vieja trajera la llave
+  -- repetida, el LEFT JOIN no multiplica.
+  -- ------------------------------------------------------------
+  DROP TABLE IF EXISTS bdm_tempo.stg_nov_pinter_foto_mock;
+  CREATE TABLE bdm_tempo.stg_nov_pinter_foto_mock
+  DISTSTYLE KEY DISTKEY (id)
+  AS
+  SELECT x.id, x.huella, MIN(x.fecha_actualizacion) AS fecha_actualizacion
+  FROM ( SELECT v.id,
+                MD5(COALESCE(CAST(v.id AS VARCHAR(1000)), '~')
+                 || '|' || COALESCE(CAST(v.nombre AS VARCHAR(1000)), '~')
+                 || '|' || COALESCE(CAST(v.distancia AS VARCHAR(1000)), '~')
+                 || '|' || COALESCE(CAST(v.descripcion_tipo_punto_interes AS VARCHAR(1000)), '~')
+                 || '|' || COALESCE(CAST(v.ubicacion_id AS VARCHAR(1000)), '~')
+                 || '|' || COALESCE(CAST(v.nombre_entidad AS VARCHAR(1000)), '~')
+                 || '|' || COALESCE(CAST(v.nit_entidad AS VARCHAR(1000)), '~')
+                 || '|' || COALESCE(CAST(v.latitud AS VARCHAR(1000)), '~')
+                 || '|' || COALESCE(CAST(v.longitud AS VARCHAR(1000)), '~')
+                 || '|' || COALESCE(CAST(v.tipo AS VARCHAR(1000)), '~')) AS huella,
+                v.fecha_actualizacion
+           FROM bdm_datos.mat_info_punto_interes_mock v ) x
+  GROUP BY x.id, x.huella;
 
-  INSERT INTO bdm_datos.mat_info_punto_interes_mock (
+  DROP TABLE IF EXISTS bdm_tempo.stg_nov_pinter_nueva_mock;
+  CREATE TABLE bdm_tempo.stg_nov_pinter_nueva_mock (LIKE bdm_datos.mat_info_punto_interes_mock);
+
+  INSERT INTO bdm_tempo.stg_nov_pinter_nueva_mock (
     id, nombre, distancia, descripcion_tipo_punto_interes, ubicacion_id,
     nombre_entidad, nit_entidad, latitud, longitud, tipo,
     lote, fecha_actualizacion, usuario_bd
@@ -68,6 +106,42 @@ BEGIN
   -- de estos 75.
   LEFT JOIN bdm_datos.catalogo_tipo_pto_int tpi
     ON tpi.cod_tipo_punto_interes_host = d.tipo_punto_interes;
+
+  TRUNCATE TABLE bdm_datos.mat_info_punto_interes_mock;
+
+  INSERT INTO bdm_datos.mat_info_punto_interes_mock (
+    id, nombre, distancia, descripcion_tipo_punto_interes, ubicacion_id, nombre_entidad, nit_entidad, latitud, longitud, tipo, lote, fecha_actualizacion, usuario_bd
+  )
+  SELECT n.id,
+         n.nombre,
+         n.distancia,
+         n.descripcion_tipo_punto_interes,
+         n.ubicacion_id,
+         n.nombre_entidad,
+         n.nit_entidad,
+         n.latitud,
+         n.longitud,
+         n.tipo,
+         n.lote,
+         CASE WHEN f.id IS NOT NULL THEN f.fecha_actualizacion
+              ELSE n.fecha_actualizacion END,
+         n.usuario_bd
+  FROM bdm_tempo.stg_nov_pinter_nueva_mock n
+  LEFT JOIN bdm_tempo.stg_nov_pinter_foto_mock f
+         ON f.id  = n.id
+        AND f.huella = MD5(COALESCE(CAST(n.id AS VARCHAR(1000)), '~')
+                 || '|' || COALESCE(CAST(n.nombre AS VARCHAR(1000)), '~')
+                 || '|' || COALESCE(CAST(n.distancia AS VARCHAR(1000)), '~')
+                 || '|' || COALESCE(CAST(n.descripcion_tipo_punto_interes AS VARCHAR(1000)), '~')
+                 || '|' || COALESCE(CAST(n.ubicacion_id AS VARCHAR(1000)), '~')
+                 || '|' || COALESCE(CAST(n.nombre_entidad AS VARCHAR(1000)), '~')
+                 || '|' || COALESCE(CAST(n.nit_entidad AS VARCHAR(1000)), '~')
+                 || '|' || COALESCE(CAST(n.latitud AS VARCHAR(1000)), '~')
+                 || '|' || COALESCE(CAST(n.longitud AS VARCHAR(1000)), '~')
+                 || '|' || COALESCE(CAST(n.tipo AS VARCHAR(1000)), '~'));
+
+  DROP TABLE IF EXISTS bdm_tempo.stg_nov_pinter_nueva_mock;
+  DROP TABLE IF EXISTS bdm_tempo.stg_nov_pinter_foto_mock;
 
 END;
 $$;

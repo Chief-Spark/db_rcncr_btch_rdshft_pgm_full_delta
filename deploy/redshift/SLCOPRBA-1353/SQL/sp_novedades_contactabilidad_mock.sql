@@ -16,9 +16,49 @@ LANGUAGE plpgsql
 AS $$
 BEGIN
 
-  TRUNCATE TABLE bdm_datos.mat_info_contactabilidad_mock;
+  -- ------------------------------------------------------------
+  -- FECHA ESTABLE (SLCOPRBA-1450, 2026-12-23). La tabla se recarga entera en
+  -- cada corrida y antes TODAS sus filas quedaban con GETDATE(): el
+  -- exportador DELTA (fecha_actualizacion > frontera) las veia como cambiadas
+  -- y mandaba la tabla completa -- en PDN cientos de millones de filas -- a
+  -- DynamoDB y al Bureau. Ahora la fila que sale IDENTICA a la de la corrida
+  -- anterior conserva su fecha; la que cambio o es nueva lleva la de hoy.
+  --   1) foto: llave + huella (MD5 de las columnas del contrato, SIN lote,
+  --      fecha_actualizacion ni usuario_bd) + fecha, de la tabla actual;
+  --   2) nueva: el calculo de siempre, en una tabla con el MISMO DDL
+  --      (LIKE), para que la huella se calcule sobre los mismos tipos en los
+  --      dos lados -- un DATE contra un TIMESTAMP daria huellas distintas;
+  --   3) TRUNCATE + INSERT desde nueva, con la fecha de la foto si la huella
+  --      coincide.
+  -- La foto agrupa por (llave, huella): si la tabla vieja trajera la llave
+  -- repetida, el LEFT JOIN no multiplica.
+  -- ------------------------------------------------------------
+  DROP TABLE IF EXISTS bdm_tempo.stg_nov_contact_foto_mock;
+  CREATE TABLE bdm_tempo.stg_nov_contact_foto_mock
+  DISTSTYLE KEY DISTKEY (ubicacion_id)
+  AS
+  SELECT x.ubicacion_id, x.huella, MIN(x.fecha_actualizacion) AS fecha_actualizacion
+  FROM ( SELECT v.ubicacion_id,
+                MD5(COALESCE(CAST(v.id AS VARCHAR(1000)), '~')
+                 || '|' || COALESCE(CAST(v.contactabilidad AS VARCHAR(1000)), '~')
+                 || '|' || COALESCE(CAST(v.fecha_ultimo_contacto AS VARCHAR(1000)), '~')
+                 || '|' || COALESCE(CAST(v.fecha_gestion AS VARCHAR(1000)), '~')
+                 || '|' || COALESCE(CAST(v.mejor_dia_gestion AS VARCHAR(1000)), '~')
+                 || '|' || COALESCE(CAST(v.mejor_hora_gestion AS VARCHAR(1000)), '~')
+                 || '|' || COALESCE(CAST(v.reportado_por AS VARCHAR(1000)), '~')
+                 || '|' || COALESCE(CAST(v.sector AS VARCHAR(1000)), '~')
+                 || '|' || COALESCE(CAST(v.ubicacion_id AS VARCHAR(1000)), '~')
+                 || '|' || COALESCE(CAST(v.peso AS VARCHAR(1000)), '~')
+                 || '|' || COALESCE(CAST(v.mejor_resultado_3meses AS VARCHAR(1000)), '~')
+                 || '|' || COALESCE(CAST(v.mejor_resultado_6meses AS VARCHAR(1000)), '~')) AS huella,
+                v.fecha_actualizacion
+           FROM bdm_datos.mat_info_contactabilidad_mock v ) x
+  GROUP BY x.ubicacion_id, x.huella;
 
-  INSERT INTO bdm_datos.mat_info_contactabilidad_mock (
+  DROP TABLE IF EXISTS bdm_tempo.stg_nov_contact_nueva_mock;
+  CREATE TABLE bdm_tempo.stg_nov_contact_nueva_mock (LIKE bdm_datos.mat_info_contactabilidad_mock);
+
+  INSERT INTO bdm_tempo.stg_nov_contact_nueva_mock (
     id, contactabilidad, fecha_ultimo_contacto, fecha_gestion,
     mejor_dia_gestion, mejor_hora_gestion, reportado_por, sector,
     ubicacion_id, peso, mejor_resultado_3meses, mejor_resultado_6meses,
@@ -69,6 +109,46 @@ BEGIN
            ON ult.cod_dw_persona_ubic = e9.id
     GROUP BY e9.id
   ) u;
+
+  TRUNCATE TABLE bdm_datos.mat_info_contactabilidad_mock;
+
+  INSERT INTO bdm_datos.mat_info_contactabilidad_mock (
+    id, contactabilidad, fecha_ultimo_contacto, fecha_gestion, mejor_dia_gestion, mejor_hora_gestion, reportado_por, sector, ubicacion_id, peso, mejor_resultado_3meses, mejor_resultado_6meses, lote, fecha_actualizacion, usuario_bd
+  )
+  SELECT n.id,
+         n.contactabilidad,
+         n.fecha_ultimo_contacto,
+         n.fecha_gestion,
+         n.mejor_dia_gestion,
+         n.mejor_hora_gestion,
+         n.reportado_por,
+         n.sector,
+         n.ubicacion_id,
+         n.peso,
+         n.mejor_resultado_3meses,
+         n.mejor_resultado_6meses,
+         n.lote,
+         CASE WHEN f.ubicacion_id IS NOT NULL THEN f.fecha_actualizacion
+              ELSE n.fecha_actualizacion END,
+         n.usuario_bd
+  FROM bdm_tempo.stg_nov_contact_nueva_mock n
+  LEFT JOIN bdm_tempo.stg_nov_contact_foto_mock f
+         ON f.ubicacion_id  = n.ubicacion_id
+        AND f.huella = MD5(COALESCE(CAST(n.id AS VARCHAR(1000)), '~')
+                 || '|' || COALESCE(CAST(n.contactabilidad AS VARCHAR(1000)), '~')
+                 || '|' || COALESCE(CAST(n.fecha_ultimo_contacto AS VARCHAR(1000)), '~')
+                 || '|' || COALESCE(CAST(n.fecha_gestion AS VARCHAR(1000)), '~')
+                 || '|' || COALESCE(CAST(n.mejor_dia_gestion AS VARCHAR(1000)), '~')
+                 || '|' || COALESCE(CAST(n.mejor_hora_gestion AS VARCHAR(1000)), '~')
+                 || '|' || COALESCE(CAST(n.reportado_por AS VARCHAR(1000)), '~')
+                 || '|' || COALESCE(CAST(n.sector AS VARCHAR(1000)), '~')
+                 || '|' || COALESCE(CAST(n.ubicacion_id AS VARCHAR(1000)), '~')
+                 || '|' || COALESCE(CAST(n.peso AS VARCHAR(1000)), '~')
+                 || '|' || COALESCE(CAST(n.mejor_resultado_3meses AS VARCHAR(1000)), '~')
+                 || '|' || COALESCE(CAST(n.mejor_resultado_6meses AS VARCHAR(1000)), '~'));
+
+  DROP TABLE IF EXISTS bdm_tempo.stg_nov_contact_nueva_mock;
+  DROP TABLE IF EXISTS bdm_tempo.stg_nov_contact_foto_mock;
 
 END;
 $$;

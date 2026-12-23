@@ -9,6 +9,9 @@ B = os.path.join(_RAIZ, "SQL") + os.sep
 # TODO VA CON \b Y POR EXPRESION REGULAR. Es la leccion de nov_control contra
 # nov_control_etapa, que sin \b daba nov_control_mock_etapa_mock.
 SUST = [
+    # Foto y tabla nueva de la fecha estable (SLCOPRBA-1450, 2026-12-23).
+    (r'bdm_tempo\.stg_nov_inbas_foto\b', 'bdm_tempo.stg_nov_inbas_foto_mock'),
+    (r'bdm_tempo\.stg_nov_inbas_nueva\b', 'bdm_tempo.stg_nov_inbas_nueva_mock'),
     (r'bdm_datos\.sp_novedades_info_basica_edf',
      'bdm_datos.sp_novedades_info_basica_mock'),
     (r'bdm_datos\.mat_info_basica\b', 'bdm_datos.mat_info_basica_mock'),
