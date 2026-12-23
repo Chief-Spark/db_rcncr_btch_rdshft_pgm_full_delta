@@ -57,6 +57,11 @@ DECLARE
     v_entrada_mv  BIGINT;
     v_personas_mv BIGINT;
     v_novedad     BIGINT;
+    v_rep_frontera    DATE;
+    v_rep_conteo      BIGINT;
+    v_rep_max         DATE;
+    v_rep_en_frontera BIGINT;
+    v_rep_conteo_max  BIGINT;
 BEGIN
     -- SLCOPRBA-1398: el slot 4 trae el MNEMOTECNICO, no el modo.
     v_modo  := bdm_datos.fw_resolver_param('MODO', in_nemotecnico);
@@ -87,10 +92,48 @@ BEGIN
     -- 16_sp_unificacion_ciclo.sql.
     CALL bdm_datos.sp_preparar_base_contacto_edf(v_lote);
 
+    -- FRONTERA DE REPORTES (SLCOPRBA-1450, 2026-12-22). fecha_reporte es el
+    -- cutoffdate de EDF, un corte de FIN DE MES, y el watermark de Novedades
+    -- solo avanza con la fecha de relacion: comparar los reportes contra el
+    -- watermark abria la guarda en TODO DELTA (DEV lote 20261230: 173 reportes
+    -- del 30-nov contra un watermark del 31-oct; PDN lote 20261222: 2:10 h sin
+    -- nada nuevo). La frontera propia guarda el ultimo corte visto Y cuantos
+    -- reportes traia: todas las entidades de un mes comparten la fecha del
+    -- corte aunque EDF las publique en dias distintos, y solo el conteo ve las
+    -- que llegan tarde con esa misma fecha. Se mide al iniciar y se guarda al
+    -- cerrar; lo que llegue durante la corrida cambia el conteo y reabre la
+    -- guarda en la siguiente, que es el lado seguro. CURRENT_DATE es el relleno
+    -- de la vista cuando no hay cutoffdate y no cuenta como corte.
+    SELECT fecha_corte, conteo_corte
+      INTO v_rep_frontera, v_rep_conteo
+      FROM bdm_datos.nov_frontera_reporte
+     WHERE corrida_id = (SELECT MAX(corrida_id) FROM bdm_datos.nov_frontera_reporte);
+
+    -- Una sola lectura de la vista de reportes (en PDN pasa por el datashare):
+    -- conteo por fecha de corte, que son pocas, y de ahi el maximo y los dos
+    -- conteos que hacen falta.
+    DROP TABLE IF EXISTS bdm_tempo.stg_nov_rep_corte;
+    CREATE TABLE bdm_tempo.stg_nov_rep_corte
+    DISTSTYLE ALL
+    AS
+    SELECT r.fecha_reporte AS fecha_corte, COUNT(*) AS n
+      FROM bdm_tempo.v_xpm_reporte_relacion_persona_ubica r
+     WHERE r.fecha_reporte < CURRENT_DATE
+     GROUP BY r.fecha_reporte;
+
+    SELECT MAX(fecha_corte) INTO v_rep_max FROM bdm_tempo.stg_nov_rep_corte;
+
+    SELECT COALESCE(SUM(CASE WHEN fecha_corte = v_rep_frontera THEN n ELSE 0 END), 0),
+           COALESCE(SUM(CASE WHEN fecha_corte = v_rep_max      THEN n ELSE 0 END), 0)
+      INTO v_rep_en_frontera, v_rep_conteo_max
+      FROM bdm_tempo.stg_nov_rep_corte;
+
+    DROP TABLE IF EXISTS bdm_tempo.stg_nov_rep_corte;
+
     -- GUARDA "SIN NOVEDAD" (SLCOPRBA-1450, 2026-12-21). Hermana de las de
-    -- Unificacion y Ordenamiento. En DELTA, si ninguna relacion ni ningun
-    -- reporte trae fecha POSTERIOR al watermark y la Unificacion de este lote
-    -- no toco nada, no hay nada que reconstruir: la corrida se cierra
+    -- Unificacion y Ordenamiento. En DELTA, si ninguna relacion trae fecha
+    -- POSTERIOR al watermark, los reportes no pasan su frontera (arriba) y la
+    -- Unificacion de este lote no toco nada, no hay nada que reconstruir: la corrida se cierra
     -- 'completado', con el watermark sin mover y una etapa 'sin_novedad'.
     -- Estricto (>) a proposito: lo fechado EN el watermark ya entro en la
     -- corrida que lo fijo. El FULL periodico cubre lo que un DELTA no ve.
@@ -99,18 +142,24 @@ BEGIN
           FROM ( SELECT 1 AS x FROM bdm_tempo.v_xpm_relacion_persona_ubicacion rpu
                   WHERE rpu.fecha_relacion_persona_ubicaci > v_watermark
                  UNION ALL
-                 SELECT 1 FROM bdm_tempo.v_xpm_reporte_relacion_persona_ubica r
-                  WHERE r.fecha_reporte > v_watermark
-                    -- PDN 22-dic: sin cutoffdate la vista pone CURRENT_DATE, y eso
-                    -- abria la guarda en TODA corrida. Esa fecha no es novedad.
-                    AND r.fecha_reporte < CURRENT_DATE
-                 UNION ALL
                  SELECT 1 FROM bdm_datos.unificacion_direccion u
                   WHERE u.lote = v_lote OR u.lote_actualizacion = v_lote ) n;
+        -- Reportes: contra su propia frontera (corte nuevo, o el conteo del corte
+        -- guardado cambio). Sin frontera todavia, la regla anterior contra el
+        -- watermark; la primera corrida completada la siembra.
+        IF v_rep_frontera IS NULL THEN
+            IF v_rep_max > v_watermark THEN
+                v_novedad := v_novedad + 1;
+            END IF;
+        ELSIF v_rep_max > v_rep_frontera OR v_rep_en_frontera <> v_rep_conteo THEN
+            v_novedad := v_novedad + 1;
+        END IF;
         IF v_novedad = 0 THEN
-            RAISE INFO 'sp_novedades_ciclo_edf: DELTA sin novedad (nada posterior a %); no se reconstruye', v_watermark;
+            RAISE INFO 'sp_novedades_ciclo_edf: DELTA sin novedad (nada posterior a %, corte de reportes % con % filas); no se reconstruye', v_watermark, v_rep_frontera, v_rep_conteo;
             CALL bdm_datos.sp_rcn_ctl_nov_etapa_marcar(v_corrida_id, v_lote, 'sin_novedad',
                                     'completado', 0, 0, 0, 0, 0);
+            INSERT INTO bdm_datos.nov_frontera_reporte (corrida_id, fecha_corte, conteo_corte)
+            VALUES (v_corrida_id, v_rep_max, v_rep_conteo_max);
             CALL bdm_datos.sp_rcn_ctl_nov_cerrar(v_corrida_id, 'completado', v_watermark, 0, 0, 0);
             RETURN;
         END IF;
@@ -393,6 +442,10 @@ BEGIN
 
     -- ---------- cierre de la corrida ----------
     SELECT COUNT(*) INTO v_escritas FROM bdm_datos.mat_info_ubicacion;
+
+    -- Frontera de reportes de esta corrida (medida al iniciar).
+    INSERT INTO bdm_datos.nov_frontera_reporte (corrida_id, fecha_corte, conteo_corte)
+      VALUES (v_corrida_id, v_rep_max, v_rep_conteo_max);
 
     CALL bdm_datos.sp_rcn_ctl_nov_cerrar(v_corrida_id, 'completado', v_wm_nuevo,
                                       v_entrada, v_personas, v_escritas);
