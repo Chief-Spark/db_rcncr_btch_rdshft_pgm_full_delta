@@ -241,7 +241,16 @@ BEGIN
          d.bloqueado
   FROM   bdm_tempo.stg_nov_ubica_e1_dir d
   UNION ALL
-  SELECT CAST(cc.cod_dw_contacto_propio AS BIGINT)       AS cod_dw_persona_ubic,
+  -- EL ID DE LA FILA DE CANAL LLEVA EL CANAL DENTRO DEL HASH (PDN 23-dic).
+  -- cod_dw_contacto_propio es FNV_HASH(id:index) de la entrada de contacto, y
+  -- una MISMA entrada de EDF puede traer direccion y telefono: la fila DIR
+  -- (cod_dw_persona_ubic, la misma formula) y la de canal salian con el MISMO
+  -- id. En PDN fueron ~50,8 M ids repetidos sobre 697 M filas (en DEV, cero).
+  -- Con id repetido el cargador, que borra por id, se llevaba la fila de canal
+  -- al actualizar la direccion, y el exportador chocaba de llave. El canal en
+  -- el hash separa las dos filas; la direccion conserva su id de siempre.
+  SELECT CAST(FNV_HASH(CAST(cc.cod_dw_contacto_propio AS VARCHAR) || ':' || cc.canal) AS BIGINT)
+                                                         AS cod_dw_persona_ubic,
          CAST(d.cod_dw_persona_ubic AS BIGINT)           AS cod_dw_persona_ubic_dir,
          CAST(cc.canal AS VARCHAR(3))                    AS canal_contacto,
          CAST(cc.valor_contacto AS VARCHAR(200))         AS valor_contacto,
